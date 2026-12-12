@@ -1,7 +1,14 @@
 import { ChannelAccountStatus } from '../../../generated/prisma/client';
-import { prisma } from '../prisma';
 
 export class InstagramApiError extends Error {}
+
+// Prisma se carga solo si no se inyecta un updater: importarlo arriba abre la
+// conexion al cargar el modulo y rompe las pruebas unitarias sin DATABASE_URL.
+async function resolveChannelAccount(injected?: ChannelAccountUpdater): Promise<ChannelAccountUpdater> {
+  if (injected) return injected;
+  const { prisma } = await import('../prisma');
+  return prisma.channelAccount;
+}
 
 type ChannelAccountUpdater = {
   update(args: {
@@ -88,7 +95,7 @@ async function ensureAndConfirmWebhookSubscription(input: {
   fetchImpl?: typeof fetch;
   prismaChannelAccount?: ChannelAccountUpdater;
 }): Promise<{ ok: true } | { ok: false; reason: string }> {
-  const channelAccount = input.prismaChannelAccount ?? prisma.channelAccount;
+  const channelAccount = await resolveChannelAccount(input.prismaChannelAccount);
   try {
     await ensureInstagramWebhookSubscription({
       instagramAccountId: input.instagramAccountId,
@@ -134,7 +141,7 @@ export async function verifyInstagramConnection(input: {
   prismaChannelAccount?: ChannelAccountUpdater;
 }): Promise<{ ok: true } | { ok: false; reason: string }> {
   const doFetch = input.fetchImpl ?? fetch;
-  const channelAccount = input.prismaChannelAccount ?? prisma.channelAccount;
+  const channelAccount = await resolveChannelAccount(input.prismaChannelAccount);
   const params = new URLSearchParams({ fields: 'user_id', access_token: input.accessToken });
   try {
     const response = await doFetch(`https://graph.instagram.com/v21.0/me?${params.toString()}`);

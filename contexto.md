@@ -52,6 +52,21 @@ este protocolo de relevo.
 
 ### Bitacora de relevo
 
+### [2026-12-12 14:57] - claude
+- Foco: auditoria de estabilizacion de UPZITES Flow (apps/crm).
+- Cambios: install limpio, tsc/lint/build OK, unitarias 125/125. Corregido
+  import eager de Prisma en instagram/webhook-subscription.ts (rompia la
+  prueba) y private replies de IG/Messenger al endpoint documentado
+  `/{id}/messages` con recipient.comment_id. Informe en
+  docs/ESTADO-FLOW-2026-12-12.md.
+- Archivos: apps/crm/src/lib/instagram/{webhook-subscription,client}.ts,
+  apps/crm/src/lib/messenger/client.ts, docs/ESTADO-FLOW-2026-12-12.md.
+- Estado: terminado (sin commitear, junto con el trabajo Meta D1 previo).
+- Siguiente: commitear D1; correr test:smoke:all + smoke-meta-oauth con
+  Postgres local (este equipo no tiene Postgres ni Docker); aplicar las 10
+  migraciones pendientes en prod con autorizacion del usuario.
+- Bloqueos: base de pruebas local; decisiones de pago/OpenAI/numero WhatsApp.
+
 ### [2026-06-22 23:30] - claude
 - Foco: deploy productivo de `apps/web` (version final) a www.upzites.com.
 - Cambios: desplegada la version final (working tree, incluye las 6 landings
