@@ -52,6 +52,18 @@ este protocolo de relevo.
 
 ### Bitacora de relevo
 
+### [2026-12-12 16:05] - claude
+- Foco: estabilizacion de UPZITES Flow sobre origin/master (86d449f).
+- Cambios: private replies de IG/Messenger al endpoint documentado; 3 tests
+  unitarios y 4 smokes alineados (P18, P26, D1). Unit 423/423, smoke
+  1594/1594, build OK. Informe docs/ESTADO-FLOW-2026-12-12.md.
+- Archivos: apps/crm/src/lib/{instagram,messenger}/client.ts, tests y smokes.
+- Estado: terminado en rama fix/flow-stabilization. Prod con 57/57
+  migraciones, pero health 503 (database error) tras reset de clave del
+  12-dic: falta actualizar DATABASE_URL/DIRECT_URL en Vercel y redeploy.
+- Siguiente: confirmar health 200; merge de fix/flow-stabilization; P36.
+- Bloqueos: externos de MASTER_EXECUTION_STATUS (Meta, MP, OpenAI, Resend).
+
 ### [2026-06-22 23:30] - claude
 - Foco: deploy productivo de `apps/web` (version final) a www.upzites.com.
 - Cambios: desplegada la version final (working tree, incluye las 6 landings
