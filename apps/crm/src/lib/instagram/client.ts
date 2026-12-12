@@ -17,7 +17,7 @@ export async function sendInstagramDirectMessage(input: ChannelSendInput): Promi
   }
   const accessToken = decryptSecret(input.channelAccount.accessTokenEncrypted);
 
-  if (input.delivery === 'PRIVATE_REPLY') return sendInstagramPrivateReply({ accessToken, ...input });
+  if (input.delivery === 'PRIVATE_REPLY') return sendInstagramPrivateReply({ accessToken, accountId: input.channelAccount.externalAccountId, ...input });
   if (input.delivery === 'PUBLIC_REPLY') return sendInstagramPublicReply({ accessToken, ...input });
 
   try {
@@ -41,18 +41,22 @@ export async function sendInstagramDirectMessage(input: ChannelSendInput): Promi
 
 /**
  * Private Reply a un comentario: Meta exige un endpoint distinto al DM
- * ordinario (`POST /{ig-comment-id}/private_replies`), no `/me/messages`.
+ * ordinario (`POST /{ig-id}/messages` con `recipient.comment_id`), no un DM a un usuario.
  * Este es el mecanismo oficial del caso comercial prioritario
  * (comentario -> DM privado) — nunca se simula como un SEND_DM normal.
  */
 async function sendInstagramPrivateReply(
-  input: { accessToken: string } & Pick<ChannelSendInput, 'text' | 'commentId'>,
+  input: { accessToken: string; accountId: string } & Pick<ChannelSendInput, 'text' | 'commentId'>,
 ): Promise<ChannelSendResult> {
   if (!input.commentId) return { ok: false, error: 'Falta el ID del comentario para la respuesta privada.' };
   try {
     const response = await fetch(
-      `https://graph.instagram.com/v21.0/${input.commentId}/private_replies?access_token=${encodeURIComponent(input.accessToken)}`,
-      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message: input.text }) },
+      `https://graph.instagram.com/v21.0/${encodeURIComponent(input.accountId)}/messages?access_token=${encodeURIComponent(input.accessToken)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ recipient: { comment_id: input.commentId }, message: { text: input.text } }),
+      },
     );
     const body = (await response.json().catch(() => ({}))) as { message_id?: string; id?: string; error?: { message?: string } };
     const messageId = body.message_id ?? body.id;

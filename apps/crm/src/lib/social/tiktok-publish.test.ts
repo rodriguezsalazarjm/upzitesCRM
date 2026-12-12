@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { choosePrivacy, interpretPublishStatus, tiktokError } from './tiktok-publish';
-import { missingTikTokScopes, TIKTOK_OAUTH_SCOPES } from '../tiktok/oauth';
+// Solo dobles inyectados: el cliente de base nunca conecta.
+process.env.DATABASE_URL ??= 'postgresql://unused@127.0.0.1:1/unused';
+
+const { choosePrivacy, interpretPublishStatus, tiktokError } = await import('./tiktok-publish');
+const { missingTikTokScopes, TIKTOK_OAUTH_SCOPES } = await import('../tiktok/oauth');
 
 test('sin auditoria siempre privado; auditada pide publico si esta disponible', () => {
   const options = ['PUBLIC_TO_EVERYONE', 'MUTUAL_FOLLOW_FRIENDS', 'SELF_ONLY'];

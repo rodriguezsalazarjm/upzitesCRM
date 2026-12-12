@@ -157,7 +157,9 @@ const igB = await connectInstagram(B, `ig-account-b-${stamp}`);
   const graph: FlowGraph = {
     trigger: { type: 'COMMENT', keywords: ['guia'] },
     nodes: [
-      { id: 'msg', type: 'MESSAGE', text: 'Gracias por comentar! Te dejo la guía por acá 📄' },
+      // Un comentario no abre la ventana de 24h de DM: la respuesta sale como
+      // Private Reply al comentario (igual que las plantillas de catalog.ts).
+      { id: 'msg', type: 'MESSAGE', text: 'Gracias por comentar! Te dejo la guía por acá 📄', delivery: 'PRIVATE_REPLY' },
       { id: 'tag', type: 'ACTION', action: 'ADD_TAG', params: { tag: 'lead_magnet_guia' } },
       { id: 'end', type: 'END' },
     ],
@@ -185,9 +187,9 @@ const igB = await connectInstagram(B, `ig-account-b-${stamp}`);
   const originalFetch = globalThis.fetch;
   globalThis.fetch = (async (url: RequestInfo | URL, init?: RequestInit) => {
     const href = String(url instanceof Request ? url.url : url);
-    if (href.includes('graph.facebook.com')) {
+    if (href.includes(`graph.instagram.com/v21.0/${igA.externalAccountId}/messages`)) {
       const body = JSON.parse(String(init?.body ?? '{}'));
-      sentToGraph = { to: body.recipient?.id, text: body.message?.text };
+      sentToGraph = { to: body.recipient?.comment_id, text: body.message?.text };
       return new Response(JSON.stringify({ message_id: 'mid.fake.1' }), { status: 200 });
     }
     throw new Error(`fetch no simulado en Fase C: ${href}`);
@@ -213,7 +215,7 @@ const igB = await connectInstagram(B, `ig-account-b-${stamp}`);
   const contact = await prisma.contact.findFirstOrThrow({ where: { workspaceId: A, channelIdentities: { some: { externalUserId: commenterId } } } });
   check('La automatizacion etiqueto al lead', contact.tags.includes('lead_magnet_guia'));
 
-  check('Se envio el DM por la API real de Instagram (interceptada en el test)', sentToGraph !== null && (sentToGraph as { to: string } | null)?.to === commenterId);
+  check('Se envio la respuesta privada al comentario por la API real de Instagram (interceptada)', sentToGraph !== null && (sentToGraph as { to: string } | null)?.to === `comment-${stamp}`);
 
   const message = await prisma.message.findFirst({ where: { workspaceId: A, direction: 'OUTBOUND' } });
   check('El DM queda registrado como Message SENT', message?.status === 'SENT');

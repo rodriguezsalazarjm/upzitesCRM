@@ -101,11 +101,13 @@ export function unsupportedEventPayload(phoneNumberId: string) {
         id: 'WABA_ID_FIXTURE',
         changes: [
           {
-            field: 'message_template_status_update',
+            // Campo que el CRM no procesa. (message_template_status_update ya
+            // no sirve de ejemplo: P26 lo convierte en evento template_status.)
+            field: 'phone_number_quality_update',
             value: {
               metadata: { phone_number_id: phoneNumberId, display_phone_number: '56900000000' },
-              event: 'APPROVED',
-              message_template_id: 123,
+              event: 'FLAGGED',
+              current_limit: 'TIER_1K',
             },
           },
         ],

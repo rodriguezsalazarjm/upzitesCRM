@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { verifyInstagramConnection } from './webhook-subscription';
+// Solo dobles inyectados: el cliente de base nunca conecta.
+process.env.DATABASE_URL ??= 'postgresql://unused@127.0.0.1:1/unused';
+
+const { verifyInstagramConnection } = await import('./webhook-subscription');
 
 function jsonResponse(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });

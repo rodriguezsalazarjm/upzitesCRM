@@ -152,17 +152,21 @@ try {
   // del proceso.
   const realFetch = globalThis.fetch;
   const sentRequests: string[] = [];
+  const sentBodies: string[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : String(input));
     sentRequests.push(url.pathname);
-    if (url.pathname === `/v21.0/${igCommentId}/private_replies`) return new Response(JSON.stringify({ message_id: `mid.${randomUUID()}` }), { status: 200 });
+    sentBodies.push(typeof init?.body === 'string' ? init.body : '');
+    if (url.pathname === `/v21.0/${igInstagramAccountId}/messages`) return new Response(JSON.stringify({ recipient_id: 'igsid', message_id: `mid.${randomUUID()}` }), { status: 200 });
     if (url.pathname === `/v21.0/${igCommentId}/replies`) return new Response(JSON.stringify({ id: `reply.${randomUUID()}` }), { status: 200 });
     throw new Error(`fetch real inesperado en el test: ${url.href}`);
   }) as typeof fetch;
   try {
     const conversation = await prisma.conversation.findFirstOrThrow({ where: { workspaceId: igWorkspace.id, channelAccountId: igAccount.id } });
     await sendChannelMessage({ workspaceId: igWorkspace.id, conversationId: conversation.id, text: 'Aqui tienes tu guia.', delivery: 'PRIVATE_REPLY', commentId: igCommentId, senderType: 'USER' });
-    check('Instagram: Private Reply uso el endpoint oficial /private_replies, no /me/messages', sentRequests.includes(`/v21.0/${igCommentId}/private_replies`));
+    const privateReplyIndex = sentRequests.indexOf(`/v21.0/${igInstagramAccountId}/messages`);
+    const privateReplyBody = privateReplyIndex >= 0 ? JSON.parse(sentBodies[privateReplyIndex] || '{}') : {};
+    check('Instagram: Private Reply uso /{ig-id}/messages con recipient.comment_id (docs Meta)', privateReplyBody?.recipient?.comment_id === igCommentId);
   } finally {
     globalThis.fetch = realFetch;
   }

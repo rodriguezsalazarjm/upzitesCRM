@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isIgnoredIgChange, isIgnoredIgMessaging } from './inbound';
+// Solo dobles inyectados: el cliente de base nunca conecta.
+process.env.DATABASE_URL ??= 'postgresql://unused@127.0.0.1:1/unused';
+
+const { isIgnoredIgChange, isIgnoredIgMessaging } = await import('./inbound');
 
 const ACCOUNT = 'ig_business';
 

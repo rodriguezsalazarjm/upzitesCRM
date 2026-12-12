@@ -402,8 +402,10 @@ console.log('\n== Onboarding pendiente + MEMBER ==');
   const cMO = await getChecklist(xMO, { workspaceId: O.workspaceId, role: WorkspaceRole.MEMBER });
   const setupItem = cMO.items.find((item) => item.id === 'setup_profile');
   check(
-    'O2. Checklist: "Configura tu negocio" es aviso sin enlace para MEMBER y no cuenta como su pendiente',
-    setupItem?.roleRestricted === true && setupItem.href === null && setupItem.state === 'available' && !cMO.items.some((item) => item.href === '/bienvenida') && cMO.actionable === cMO.items.filter((i) => i.state === 'completed' || (i.state === 'available' && !i.roleRestricted)).length,
+    // P18 (onboarding-checklist/resolve.ts): las tareas de OWNER/ADMIN siguen
+    // contando para el progreso del negocio; solo lo bloqueado por plan sale.
+    'O2. Checklist: "Configura tu negocio" es aviso sin enlace para MEMBER y cuenta para el progreso del negocio (P18)',
+    setupItem?.roleRestricted === true && setupItem.href === null && setupItem.state === 'available' && !cMO.items.some((item) => item.href === '/bienvenida') && cMO.actionable === cMO.items.filter((i) => i.state !== 'locked').length,
   );
 
   // Props del arbol devuelto por el Server Component (sin metadatos internos de React).
