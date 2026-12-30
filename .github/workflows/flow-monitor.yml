@@ -1,0 +1,51 @@
+# P36: vigila Upzites Flow desde fuera. Es lo unico que avisa si se cae la base
+# o la app entera: GitHub envia un email cuando esta ejecucion falla.
+# Solo corre en la rama principal. GitHub pausa los horarios tras 60 dias sin
+# actividad en el repositorio y avisa por email para reactivarlos.
+name: Flow monitor
+
+on:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+
+permissions:
+  actions: read
+
+concurrency:
+  group: flow-monitor
+
+jobs:
+  health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Revisar Flow
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEALTH_URL: https://crm.upzites.com/api/system/health
+        run: |
+          problem=""
+          for attempt in 1 2 3; do
+            code=$(curl -sS -m 30 -o health.json -w '%{http_code}' "$HEALTH_URL" || true)
+            critical=$(jq -r '.incidents.critical // 0' health.json 2>/dev/null || echo 0)
+            if [ "$code" != "200" ]; then
+              problem="Flow no responde bien (HTTP ${code:-sin respuesta})"
+            elif [ "$critical" != "0" ]; then
+              problem="Flow tiene $critical incidencias criticas sin revisar"
+            else
+              echo "Flow en orden."
+              exit 0
+            fi
+            [ "$attempt" = 3 ] || sleep 45
+          done
+
+          echo "::error::$problem. Revisa https://crm.upzites.com/platform/salud"
+          # Un aviso cada 6 horas, no cada 15 minutos.
+          since=$(date -u -d '6 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+          recent=$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/flow-monitor.yml/runs" -f status=failure -f "created=>=$since" -f per_page=1 --jq '.total_count' || echo 0)
+          if [ "$recent" != "0" ]; then
+            echo "Ya se aviso hace menos de 6 horas."
+            exit 0
+          fi
+          exit 1
