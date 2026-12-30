@@ -27,6 +27,7 @@ import { reconcileSafely } from '../entitlements/reconcile';
 import { getWorkspaceEntitlements } from '../entitlements';
 import { pruneRateLimitWindows } from '../ops/rate-limit';
 import { ageStaleScores, expireOverdueQuotes } from '../ops/maintenance';
+import { pruneMonitoring } from '../platform/monitoring';
 import { enqueue } from './queue';
 import { sendPushJob } from '../push/send';
 import { downloadWhatsAppMedia } from '../whatsapp/media';
@@ -341,11 +342,13 @@ const handlers: Record<JobType, JobHandler> = {
     const orphanMedia = await purgeOrphanMedia();
     const blockedMedia = await requeueBlockedMedia();
     const prunedWebhookEvents = await pruneWebhookEvents();
+    const prunedMonitoring = await pruneMonitoring();
 
     return {
       prunedJobs,
       prunedWindows,
       prunedWebhookEvents,
+      prunedMonitoring,
       expiredQuotes,
       agedScores,
       media,

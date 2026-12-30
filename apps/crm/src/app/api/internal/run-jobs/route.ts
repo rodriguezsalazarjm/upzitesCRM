@@ -3,6 +3,7 @@ import { isInternalRequest } from '@/lib/internal-auth';
 import { enforce } from '@/lib/ops/rate-limit';
 import { runJobs } from '@/lib/jobs/runner';
 import { queueStats } from '@/lib/jobs/queue';
+import { runScheduledMonitor } from '@/lib/platform/monitoring';
 
 export const dynamic = 'force-dynamic';
 // La funcion tiene que poder correr un lote completo sin cortarse.
@@ -30,7 +31,10 @@ export async function POST(request: Request) {
     withRecurring: searchParams.get('recurring') !== 'false',
   });
 
-  return NextResponse.json({ data: result, queue: await queueStats() });
+  // P36: va aqui y no como job porque tambien tiene que ver una cola atascada.
+  const monitor = await runScheduledMonitor();
+
+  return NextResponse.json({ data: result, queue: await queueStats(), monitor });
 }
 
 /** Vercel Cron invoca con GET. Se delega para no duplicar logica. */

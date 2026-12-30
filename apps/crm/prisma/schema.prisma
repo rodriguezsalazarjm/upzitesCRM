@@ -2864,11 +2864,55 @@ model PlatformEmailMessage {
   @@map("platform_email_messages")
 }
 
+/// P36: un problema de operacion abierto o resuelto. `key` identifica el motivo
+/// (no el momento): si vuelve a pasar se reabre la misma fila.
+model PlatformIncident {
+  id                String        @id @default(cuid())
+  key               String        @unique
+  area              String
+  severity          AlertSeverity
+  title             String
+  detail            String?
+  count             Int           @default(1)
+  targetWorkspaceId String?       @map("target_workspace_id")
+  /// Cuantas veces se abrio este mismo problema.
+  occurrences       Int           @default(1)
+  openedAt          DateTime      @default(now()) @map("opened_at")
+  lastSeenAt        DateTime      @default(now()) @map("last_seen_at")
+  resolvedAt        DateTime?     @map("resolved_at")
+  acknowledgedAt    DateTime?     @map("acknowledged_at")
+  acknowledgedById  String?       @map("acknowledged_by")
+  notifiedAt        DateTime?     @map("notified_at")
+
+  @@index([resolvedAt, severity])
+  @@map("platform_incidents")
+}
+
+/// P36: errores no controlados del servidor, agrupados por motivo y hora. Sin
+/// URL real, cuerpo, usuario ni stack: solo la ruta y el mensaje saneado.
+model PlatformServerError {
+  id          String   @id @default(cuid())
+  fingerprint String
+  hour        DateTime
+  route       String
+  method      String
+  message     String
+  count       Int      @default(1)
+  firstSeenAt DateTime @default(now()) @map("first_seen_at")
+  lastSeenAt  DateTime @default(now()) @map("last_seen_at")
+
+  @@unique([fingerprint, hour])
+  @@index([lastSeenAt])
+  @@map("platform_server_errors")
+}
+
 enum PlatformEmailKind {
   INVITATION
   PASSWORD_RESET
   SECURITY
   TEST
+  /// P36: aviso de una incidencia critica a los SUPER_ADMIN.
+  ALERT
 }
 
 model EmailEvent {

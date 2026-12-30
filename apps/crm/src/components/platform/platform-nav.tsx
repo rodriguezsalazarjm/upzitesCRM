@@ -2,12 +2,13 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { ArrowLeft, Building2, CreditCard, Gauge, History, KeyRound, Mail, Send, ShieldCheck, Tags, Users } from 'lucide-react';
+import { Activity, ArrowLeft, Building2, CreditCard, Gauge, History, KeyRound, Mail, Send, ShieldCheck, Tags, Users } from 'lucide-react';
 import { Wordmark } from '@/components/ui/wordmark';
 import { cn } from '@/lib/utils';
 
 const items = [
   { href: '/platform', label: 'Resumen', icon: Gauge, exact: true },
+  { href: '/platform/salud', label: 'Salud', icon: Activity },
   { href: '/platform/clients', label: 'Clientes SaaS', icon: Users },
   { href: '/platform/workspaces', label: 'Workspaces', icon: Building2 },
   { href: '/platform/invitations', label: 'Invitaciones', icon: Mail },

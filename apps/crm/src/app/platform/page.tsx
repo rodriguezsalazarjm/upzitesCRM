@@ -7,6 +7,7 @@ import { formatMoney } from '@/lib/billing/money';
 import { PLAN_CATALOG } from '@/lib/billing/plan-catalog';
 import { currentPlatformActor } from '@/lib/platform/access';
 import { listMyBusinesses, listSaasPayments } from '@/lib/platform/clients';
+import { openIncidentCounts } from '@/lib/platform/monitoring';
 import { getSaasMetrics } from '@/lib/platform/saas-metrics';
 
 export const dynamic = 'force-dynamic';
@@ -18,11 +19,17 @@ export const dynamic = 'force-dynamic';
 export default async function PlatformHome() {
   const actor = await currentPlatformActor();
   if (!actor) notFound();
-  const [metrics, payments, businesses] = await Promise.all([getSaasMetrics(), listSaasPayments({ take: 10 }), listMyBusinesses(actor.id)]);
+  const [metrics, payments, businesses, incidents] = await Promise.all([getSaasMetrics(), listSaasPayments({ take: 10 }), listMyBusinesses(actor.id), openIncidentCounts()]);
   const mrr = Object.entries(metrics.mrrByCurrency);
 
   return (
     <PlatformPage title="Plataforma" subtitle="Métricas SaaS de Upzites Flow. Los negocios internos no cuentan.">
+      {incidents && incidents.critical > 0 && (
+        <Link href="/platform/salud" className="flex items-center gap-3 rounded-2xl border border-line bg-paper p-4 text-sm font-semibold text-danger-ink hover:underline">
+          <AlertTriangle className="h-4 w-4 shrink-0" />
+          {incidents.critical === 1 ? 'Hay 1 incidencia crítica sin revisar.' : `Hay ${incidents.critical} incidencias críticas sin revisar.`} Ver salud
+        </Link>
+      )}
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard label="Clientes pagando" value={metrics.payingCustomers} icon={Users} size="sm" />
         <StatCard

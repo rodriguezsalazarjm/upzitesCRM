@@ -46,6 +46,7 @@
     "test:instagram": "tsx --test src/lib/instagram/*.test.ts src/lib/meta/*.test.ts",
     "test:entitlements": "tsx --test src/lib/entitlements/*.test.ts",
     "test:platform": "tsx --test src/lib/platform/*.test.ts",
+    "test:smoke:monitoring": "tsx scripts/smoke-monitoring.ts",
     "test:team": "tsx --test src/lib/team/*.test.ts",
     "test:presets": "tsx --test src/lib/workspace-presets/*.test.ts src/lib/navigation/*.test.ts",
     "test:e2e:studio": "node scripts/visual/run.mjs studio && playwright test -c playwright.c2.config.ts product-studio",

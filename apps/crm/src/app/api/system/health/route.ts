@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
-import { JobStatus, OutboxStatus, WebhookEventStatus } from '../../../../../generated/prisma/client';
 import { isEncryptionConfigured } from '@/lib/crypto';
-import { prisma } from '@/lib/prisma';
+import { getSystemHealth } from '@/lib/platform/monitoring';
+import { WORKER_STALE_SECONDS } from '@/lib/platform/monitoring-rules';
 
 export const dynamic = 'force-dynamic';
 
@@ -13,33 +13,26 @@ export async function GET() {
   const startedAt = Date.now();
 
   try {
-    const [pending, processing, dead, oldest, failedOutbox, failedWebhooks] = await Promise.all([
-      prisma.job.count({ where: { status: JobStatus.PENDING } }),
-      prisma.job.count({ where: { status: JobStatus.PROCESSING } }),
-      prisma.job.count({ where: { status: JobStatus.DEAD } }),
-      prisma.job.findFirst({
-        where: { status: JobStatus.PENDING, runAt: { lte: new Date() } },
-        orderBy: { runAt: 'asc' },
-        select: { runAt: true },
-      }),
-      prisma.outboxEvent.count({ where: { status: OutboxStatus.FAILED } }),
-      prisma.webhookEvent.count({ where: { status: WebhookEventStatus.FAILED } }),
-    ]);
-
-    const oldestPendingAgeSeconds = oldest
-      ? Math.round((Date.now() - oldest.runAt.getTime()) / 1000)
-      : 0;
+    const { queue, failedOutbox, failedWebhooks, workerAgeSeconds, incidents } = await getSystemHealth();
 
     // Una cola atascada es un problema aunque la base responda: si el trabajo
     // mas viejo lleva mas de 10 minutos esperando, el cron no esta corriendo.
-    const queueStalled = oldestPendingAgeSeconds > 600;
+    const queueStalled = queue.oldestPendingAgeSeconds > 600;
+
+    // P36: si el cron se detiene tampoco se encola nada, y la cola se ve vacia y
+    // sana. Lo que delata la caida es cuando termino el ultimo trabajo.
+    const workerStale = workerAgeSeconds !== null && workerAgeSeconds > WORKER_STALE_SECONDS;
+    const ok = !queueStalled && !workerStale;
 
     return NextResponse.json(
       {
-        ok: !queueStalled,
+        ok,
         database: 'ok',
         latencyMs: Date.now() - startedAt,
-        queue: { pending, processing, dead, oldestPendingAgeSeconds, stalled: queueStalled },
+        queue: { ...queue, stalled: queueStalled },
+        worker: { lastDoneAgeSeconds: workerAgeSeconds, stale: workerStale },
+        // Solo cantidades: el detalle vive en /platform/salud.
+        incidents,
         outbox: { failed: failedOutbox },
         webhooks: { failed: failedWebhooks },
         config: {
@@ -50,7 +43,7 @@ export async function GET() {
         },
         checkedAt: new Date().toISOString(),
       },
-      { status: queueStalled ? 503 : 200 },
+      { status: ok ? 200 : 503 },
     );
   } catch {
     return NextResponse.json(

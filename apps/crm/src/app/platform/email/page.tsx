@@ -7,7 +7,7 @@ import { emailReadiness } from '@/lib/platform/transactional-email';
 
 export const dynamic = 'force-dynamic';
 
-const KIND: Record<string, string> = { INVITATION: 'Invitación', PASSWORD_RESET: 'Contraseña', SECURITY: 'Seguridad', TEST: 'Prueba' };
+const KIND: Record<string, string> = { INVITATION: 'Invitación', PASSWORD_RESET: 'Contraseña', SECURITY: 'Seguridad', TEST: 'Prueba', ALERT: 'Alerta' };
 const STATUS: Record<string, string> = { SENT: 'Enviado', DELIVERED: 'Entregado', OPENED: 'Abierto', CLICKED: 'Clic', BOUNCED: 'Rebotó', COMPLAINED: 'Spam', FAILED: 'Falló', QUEUED: 'En cola', UNSUBSCRIBED: 'Baja' };
 
 /** P25: estado del email transaccional real (Resend) y registro de los envíos de plataforma. */
