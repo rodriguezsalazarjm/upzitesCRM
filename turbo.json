@@ -12,7 +12,7 @@
     },
     "@upzites/crm#build": {
       "dependsOn": ["^build"],
-      "outputs": [".next/**", "!.next/cache/**", "dist/**"],
+      "outputs": [".next/**", "!.next/cache/**", "dist/**", "generated/prisma/**"],
       "env": ["NEXT_PUBLIC_CRM_BASE_URL"],
       "passThroughEnv": [
         "CRM_SESSION_SECRET",
