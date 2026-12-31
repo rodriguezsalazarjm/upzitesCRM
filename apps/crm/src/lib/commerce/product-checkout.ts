@@ -4,6 +4,7 @@ import { prisma } from '../prisma';
 import { splitName } from '../capture';
 import { noteInboundContact } from '../entitlements/inbound';
 import { isEntitlementError } from '../entitlements';
+import { readExternalCheckoutUrl } from './external-checkout';
 import { createOrder, OrderError } from './orders';
 import { publicCheckoutUrl } from './public-checkout-link';
 import { publicCoverUrl, verifyProductKey } from './product-link';
@@ -27,6 +28,7 @@ export type PublicOption = { id: string; label: string; price: number };
 
 export type PublicProductView =
   | { ok: false; reason: 'NOT_FOUND' | 'UNAVAILABLE' }
+  | { ok: false; reason: 'EXTERNAL'; url: string }
   | {
       ok: true;
       productId: string;
@@ -80,6 +82,8 @@ export async function loadPublicProduct(productId: string, key: string | null | 
   if (product.status !== ProductStatus.ACTIVE) return { ok: false, reason: 'UNAVAILABLE' };
   const view = presentProduct(product, null);
   if (view.options.length === 0) return { ok: false, reason: 'UNAVAILABLE' };
+  const externalUrl = readExternalCheckoutUrl(product.metadata);
+  if (externalUrl) return { ok: false, reason: 'EXTERNAL', url: externalUrl };
   const cover = readCover(product.metadata);
   return { ...view, coverUrl: cover ? publicCoverUrl(product.id, cover.uploadedAt || cover.key) : null };
 }
@@ -136,6 +140,9 @@ export async function startProductCheckout(
   const product = await loadProduct(productId);
   if (!product) return { ok: false, reason: 'NOT_FOUND' };
   if (product.status !== ProductStatus.ACTIVE) return { ok: false, reason: 'UNAVAILABLE' };
+
+  // Se vende en otra web: un formulario viejo no puede crear un cobro aqui.
+  if (readExternalCheckoutUrl(product.metadata)) return { ok: false, reason: 'UNAVAILABLE' };
 
   const choice = chooseVariant(variantsOf(product), typeof input.variantId === 'string' && input.variantId ? input.variantId : null);
   if (!choice.ok) return { ok: false, reason: choice.reason };

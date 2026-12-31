@@ -157,6 +157,7 @@ export default async function ProductStudioPage({ params, searchParams }: { para
                 currency,
                 basePrice: product.basePrice,
                 sku: product.sku,
+                externalCheckoutUrl: product.externalCheckoutUrl,
                 options: product.options,
               }}
               canEdit={canEdit}
@@ -164,9 +165,9 @@ export default async function ProductStudioPage({ params, searchParams }: { para
             />
             <div className="space-y-4">
               <SalesBrainCard productId={product.id} />
-              <OffersCard productId={product.id} summary={offers} />
-              <CheckoutLinkCard productId={product.id} status={product.status} checkoutUrl={product.checkoutUrl} />
-              <DeliveryCard productId={product.id} productType={product.type} summary={delivery} />
+              {!product.externalCheckoutUrl && <OffersCard productId={product.id} summary={offers} />}
+              <CheckoutLinkCard productId={product.id} status={product.status} checkoutUrl={product.checkoutUrl} external={Boolean(product.externalCheckoutUrl)} />
+              {!product.externalCheckoutUrl && <DeliveryCard productId={product.id} productType={product.type} summary={delivery} />}
               <CoverUploader productId={product.id} coverVersion={product.cover?.version ?? null} editable={canEdit && !readOnlyReason} />
               <MetricsCard metrics={product.metrics} />
             </div>

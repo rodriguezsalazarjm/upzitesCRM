@@ -32,7 +32,7 @@ import { checkAiCredits, recordAiCredits } from '../entitlements/ai-credits';
 import { isWorkspaceActive } from '../onboarding/activation';
 import { isEnabled } from '../ops/flags';
 import { queuePushSafely } from '../push/events';
-import { loadProductSalesLayer } from '../product-sales-brain/context';
+import { loadCatalogLayer, loadProductSalesLayer } from '../product-sales-brain/context';
 import { loadWorkspaceKnowledgeLayer } from '../workspace-knowledge/context';
 import { loadChannelContext } from '../whatsapp/channel-runtime';
 
@@ -402,16 +402,17 @@ async function executeLoop(input: LoopInput): Promise<RunAgentResult> {
     });
   }
 
-  const [workspaceLayer, productLayer] = await Promise.all([
+  const [workspaceLayer, productLayer, catalog] = await Promise.all([
     loadWorkspaceKnowledgeLayer(run.workspaceId, lastInbound?.text ?? ''),
     loadProductSalesLayer(run.workspaceId, conversation.product?.id ?? null),
+    loadCatalogLayer(run.workspaceId),
   ]);
   const instructions = buildInstructions({
     agentInstructions: version.instructions,
     workspaceName: conversation.workspace.name,
     contactName: conversation.contact.firstName,
     workspaceKnowledge: workspaceLayer.content,
-    productKnowledge: productLayer?.content,
+    productKnowledge: [productLayer?.content, catalog].filter(Boolean).join('\n\n'),
   });
 
   const toolContext: ToolContext = {

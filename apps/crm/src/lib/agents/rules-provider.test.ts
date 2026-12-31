@@ -34,6 +34,22 @@ test('responde con lo que cargó el negocio, no con la primera pregunta frecuent
   assert.match((await ask('en qué horario atienden')).text!, /^Horario: lunes/);
 });
 
+test('una palabra de relleno no basta para responder otra cosa', async () => {
+  const faqs = [
+    { question: '¿Cuánto demora la tarde de cocina?', answer: 'Depende de los platos.' },
+    { question: 'No sé orar. ¿Me sirve?', answer: 'Sí, está pensado para eso.' },
+    { question: '¿Cuánto cuesta el envío?', answer: 'No hay envío: es digital.' },
+    { question: '¿Qué necesito?', answer: 'Solo tu teléfono.' },
+  ];
+  const custom = instructions.replace(/\[FAQ\]\n[\s\S]*?(?=\n\n\[)/, `[FAQ]\n${faqs.map((faq) => `P: ${faq.question}\nR: ${faq.answer}`).join('\n')}`);
+  assert.notEqual(custom, instructions);
+  const say = (content: string) => new RulesProvider().complete({ model: 'x', instructions: custom, tools, messages: [{ role: 'user', content }] });
+  for (const text of ['cuánto cuesta?', '¿qué precio tiene?', 'cuánto cuesta 5 minutos con Dios']) assert.match((await say(text)).text!, /\$9\.990/, text);
+  assert.match((await say('cuánto cuesta el envío?')).text!, /^No hay envío/);
+  assert.match((await say('qué necesito?')).text!, /^Solo tu teléfono/);
+  for (const text of ['sirve para bajar de peso?', 'necesito pesas?']) assert.equal((await say(text)).toolCalls[0]?.name, 'assign_to_human', text);
+});
+
 test('saluda una vez presentando el producto', async () => {
   assert.match((await ask('Hola, me interesa')).text!, /Guía de oración de 30 días\.[\s\S]+\$9\.990[\s\S]+enlace de pago/);
   assert.equal((await ask('hola', [{ role: 'assistant', content: 'x' }])).toolCalls[0].name, 'assign_to_human');

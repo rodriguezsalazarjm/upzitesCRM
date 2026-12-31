@@ -11,6 +11,7 @@ import {
   WhatsAppChannelStatus,
 } from '../../../generated/prisma/client';
 import { prisma } from '../prisma';
+import { readExternalCheckoutUrl } from '../commerce/external-checkout';
 import { getEntitlements } from '../billing/usage';
 import { isBusinessTypeConfigured } from './profile-input';
 import { wizardSalesMode } from '../workspace-profile/business';
@@ -404,6 +405,10 @@ const definitions: StepDefinition[] = [
       });
 
       if (shopify) return { done: true, evidence: 'VERIFICADO' };
+
+      // Todo lo publicado se compra en otra web: Flow no tiene nada que cobrar.
+      const published = await prisma.product.findMany({ where: { workspaceId, status: 'ACTIVE' }, select: { metadata: true } });
+      if (published.length > 0 && published.every((product) => readExternalCheckoutUrl(product.metadata))) return { done: true, evidence: 'VERIFICADO' };
 
       return {
         done: false,

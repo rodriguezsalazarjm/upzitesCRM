@@ -2,6 +2,7 @@ import { isPurchaseConfirmation } from './purchase-intent';
 import { buildProductWhatsAppUrl, salesWhatsAppNumber } from '../whatsapp/product-link';
 import { z } from 'zod';
 import { formatMinor, priceView } from '../commerce/money';
+import { readExternalCheckoutUrl } from '../commerce/external-checkout';
 import {
   ActivityType,
   BuyingIntent,
@@ -556,10 +557,17 @@ export const AGENT_TOOLS: AgentTool[] = [
       // dice de cual, y cada origen cobra distinto.
       const variant = await prisma.productVariant.findFirst({
         where: { id: parsed.data.variantId, product: { workspaceId: context.workspaceId, status: 'ACTIVE', ...(context.productId ? { id: context.productId } : {}) } },
-        include: { product: { select: { connectionId: true } } },
+        include: { product: { select: { connectionId: true, metadata: true } } },
       });
 
       if (!variant) return { ok: false, error: 'Esa variante no existe.' };
+
+      // Se compra en otra web: Flow entrega el enlace, sin pedido ni cobro.
+      const externalUrl = readExternalCheckoutUrl(variant.product.metadata);
+      if (externalUrl) {
+        await audit(context, 'create_checkout', { variantId: variant.id, provider: 'EXTERNAL' });
+        return { ok: true, data: { checkoutUrl: externalUrl, publicUrl: externalUrl, external: true } };
+      }
 
       try {
         // --- Shopify: la tienda es la fuente de verdad ---
@@ -906,7 +914,7 @@ AGENT_TOOLS.push(
     const recent = await prisma.message.findMany({ where: { workspaceId: ctx.workspaceId, conversationId: ctx.conversationId }, orderBy: { createdAt: 'desc' }, take: 12 });
     const inbound = recent.find(m => m.direction === 'INBOUND');
     if (!inbound || !isPurchaseConfirmation(inbound.text ?? '')) return { ok: false, error: 'Se requiere confirmación explícita de intención de compra.' };
-    const existing = await prisma.customerOrder.findFirst({ where: { workspaceId: ctx.workspaceId, conversationId: ctx.conversationId, status: { in: ['DRAFT', 'PENDING_PAYMENT'] }, lines: { some: { variantId: variant.id } } }, orderBy: { createdAt: 'desc' } });
+    const existing = readExternalCheckoutUrl(product.metadata) ? null : await prisma.customerOrder.findFirst({ where: { workspaceId: ctx.workspaceId, conversationId: ctx.conversationId, status: { in: ['DRAFT', 'PENDING_PAYMENT'] }, lines: { some: { variantId: variant.id } } }, orderBy: { createdAt: 'desc' } });
     if (existing) {
       const publicUrl = publicCheckoutUrl(existing.id);
       return { ok: true, data: { checkoutUrl: publicUrl, publicUrl, orderId: existing.id, displayName: product.name, displayPrice: formatMinor(existing.total, existing.currency), currency: existing.currency } };

@@ -21,19 +21,36 @@ export function terms(text: string) {
   return new Set(plain(text).split(/[^a-z0-9]+/).filter((word) => word.length > 3 && !STOPWORDS.has(word)).map((word) => word.slice(0, 5)));
 }
 
+/** Aparecen en preguntas de cualquier tema: por si solas no prueban que se hable de lo mismo. */
+const WEAK_TERMS = new Set(['cuant', 'sirve', 'servi', 'neces', 'tengo', 'hacer', 'hago', 'info', 'infor']);
+const hasStrong = (set: Iterable<string>) => [...set].some((term) => !WEAK_TERMS.has(term));
+
 /** La pregunta guardada que mejor calza, o null si ninguna calza de verdad. */
-export function bestMatch<T extends { question: string }>(items: T[], message: string): T | null {
-  const asked = terms(message);
+export function bestMatch<T extends { question: string }>(items: T[], message: string, ignore: ReadonlySet<string> = new Set()): T | null {
+  // `ignore`: el nombre del producto no dice que se pregunta ("cocina" en "Cocina una vez").
+  const asked = new Set([...terms(message)].filter((term) => !ignore.has(term)));
   let best: { item: T; shared: number; ratio: number } | null = null;
   for (const item of items) {
     const known = terms(item.question);
     if (known.size === 0) continue;
-    const shared = [...known].filter((term) => asked.has(term)).length;
+    const common = [...known].filter((term) => asked.has(term));
+    if (!hasStrong(common) && (hasStrong(known) || hasStrong(asked))) continue;
+    const shared = common.length;
     const ratio = shared / Math.max(1, Math.min(known.size, asked.size));
     if (shared === 0 || ratio < 0.5) continue;
     if (!best || shared > best.shared || (shared === best.shared && ratio > best.ratio)) best = { item, shared, ratio };
   }
   return best?.item ?? null;
+}
+
+const PRICE = /\b(precio|precios|cuanto|valor|vale|costo|cuesta|sale)\b/;
+const PRICE_TERMS = terms('precio precios cuanto valor vale costo cuesta sale seria plata');
+
+/** "¿Cuanto cuesta?" sin otro tema. "¿Cuanto cuesta el envio?" no lo es: eso lo responde una pregunta cargada. */
+function asksOnlyPrice(message: string, productName: string | null) {
+  if (!PRICE.test(plain(message))) return false;
+  const name = terms(productName ?? '');
+  return [...terms(message)].every((term) => PRICE_TERMS.has(term) || name.has(term));
 }
 
 /** Bloque `[TITULO]` de las instrucciones, hasta el siguiente bloque. */
@@ -51,6 +68,9 @@ const pairs = (text: string, first: string, second: string) =>
 const usage = { inputTokens: 0, outputTokens: 0 };
 const say = (text: string): ModelResponse => ({ text, toolCalls: [], verbatim: true, ...usage });
 const call = (name: string, args: Record<string, unknown> = {}): ModelResponse => ({ text: null, toolCalls: [{ id: `rules-${name}`, name, arguments: args }], ...usage });
+
+/** Encabezado de la lista de productos: por el se reconoce que el cliente esta eligiendo. */
+export const CATALOG_QUESTION = '¿Cuál te interesa? Responde con el número o el nombre:';
 
 export class RulesProvider implements ModelProvider {
   readonly name = 'rules';
@@ -72,13 +92,18 @@ export class RulesProvider implements ModelProvider {
         return say(`¡Excelente! Terminemos tu compra por WhatsApp. Toca el enlace y envía el mensaje que ya viene escrito:\n${handedOff.data.whatsappUrl}`);
       }
       if (answered.name !== 'createCheckoutLink') return handoff('Hace falta que una persona siga esta conversación.');
-      const result = JSON.parse(answered.content) as { ok: boolean; data?: { checkoutUrl?: string; displayName?: string; displayPrice?: string; simulated?: boolean } };
+      const result = JSON.parse(answered.content) as { ok: boolean; data?: { checkoutUrl?: string; displayName?: string; displayPrice?: string; external?: boolean } };
       if (!result.ok || !result.data?.checkoutUrl) return handoff('El cliente quiere comprar y no se pudo crear el enlace de pago.');
+      // En la otra web se elige la version (Completo, Premium): el precio ya se dijo y aqui podria no calzar.
+      if (result.data.external) return say(`¡Perfecto! Completa tu compra de ${result.data.displayName} en esta página:\n${result.data.checkoutUrl}`);
       return say(`¡Perfecto! Aquí puedes pagar de forma segura:\n${result.data.checkoutUrl}\n\n${result.data.displayName}: ${result.data.displayPrice}`);
     }
 
     const last = [...input.messages].reverse().find((message) => message.role === 'user')?.content ?? '';
     const text = plain(last);
+    const previous = [...input.messages].reverse().find((message) => message.role === 'assistant')?.content ?? '';
+    const catalog = block(input.instructions, 'AVAILABLE PRODUCTS').split('\n').filter((line) => /^\d+\. /.test(line));
+    const showCatalog = () => say(`${CATALOG_QUESTION}\n\n${catalog.join('\n')}`);
     const facts = block(input.instructions, 'PRODUCT FACTS');
     const productName = facts.match(/^Nombre: (.+)$/m)?.[1] ?? null;
     const prices = facts.split('\n').filter((line) => /^[^\n]+: (US)?\$\s?[\d.,]+$/.test(line));
@@ -94,20 +119,34 @@ export class RulesProvider implements ModelProvider {
     if (/\b(no me interesa|no gracias|no me escrib\w+|no me contact\w+|no quiero)\b/.test(text)) {
       return say('Entendido, no te escribo más por esto. Si cambias de opinión, aquí estoy.');
     }
+    if (catalog.length > 1 && /\b(otros? productos?|que mas (tienen|tienes|venden|vendes)|que (productos|cosas) (tienen|tienes|venden|vendes)|que (venden|vendes)|catalogo)\b/.test(text)) return showCatalog();
+
+    const nameTerms = terms(productName ?? '');
+    const asked = [...terms(last)];
+    const present = () => {
+      const what = facts.split('\n').slice(2).find((line) => !prices.includes(line));
+      return say([`¡Hola! Te cuento de ${productName}.`, what, prices.join('\n')].filter(Boolean).join('\n\n') + invite);
+    };
+    // Eligio de la lista, o escribio solo el nombre: se presenta ese producto.
+    const onlyName = asked.some((term) => nameTerms.has(term)) && asked.every((term) => nameTerms.has(term) || WEAK_TERMS.has(term)) && !PRICE.test(text);
+    if (productName && prices.length && (previous.startsWith(CATALOG_QUESTION) || onlyName)) return present();
+
     if (canBuy && closing && isClearPurchaseConfirmation(last)) return call(closing);
 
     const objections = pairs(block(input.instructions, 'OBJECTIONS'), 'Objeción', 'Respuesta sugerida');
     const expensive = /\b(caro|cara|costoso|costosa|no me alcanza|muy alto)\b/;
-    const objection = (expensive.test(text) && objections.find((item) => expensive.test(plain(item.question)))) || bestMatch(objections, last);
+    const objection = (expensive.test(text) && objections.find((item) => expensive.test(plain(item.question)))) || bestMatch(objections, last, nameTerms);
     if (objection) return say(objection.answer + invite);
 
     const guarantee = block(input.instructions, 'GUARANTEE');
     if (/\bgarantia\b/.test(text) && guarantee && !guarantee.startsWith('No configurada')) return say(guarantee + invite);
 
-    const faq = bestMatch(pairs(block(input.instructions, 'FAQ'), 'P', 'R'), last) ?? bestMatch(pairs(input.instructions, 'FAQ global — P', 'R'), last);
+    if (prices.length && asksOnlyPrice(last, productName)) return say(prices.join('\n') + invite);
+
+    const faq = bestMatch(pairs(block(input.instructions, 'FAQ'), 'P', 'R'), last, nameTerms) ?? bestMatch(pairs(input.instructions, 'FAQ global — P', 'R'), last);
     if (faq) return say(faq.answer + invite);
 
-    if (prices.length && /\b(precio|precios|cuanto|valor|vale|costo|cuesta|sale)\b/.test(text)) return say(prices.join('\n') + invite);
+    if (prices.length && PRICE.test(text)) return say(prices.join('\n') + invite);
 
     const profile = block(input.instructions, 'STRUCTURED BUSINESS PROFILE');
     for (const [pattern, label] of [
@@ -121,12 +160,15 @@ export class RulesProvider implements ModelProvider {
     }
 
     // Saludo o interes general: se presenta el producto una sola vez.
-    const introduced = input.messages.some((message) => message.role === 'assistant');
+    const replies = input.messages.filter((message) => message.role === 'assistant').map((message) => message.content);
+    const named = asked.some((term) => nameTerms.has(term));
+    const presented = replies.map((reply) => reply.match(/Te cuento de (.+)\.$/m)?.[1]).filter(Boolean).at(-1);
+    const switched = named && Boolean(presented) && presented !== productName;
+    const introduced = replies.length > 0 && !(named && !replies.some((reply) => reply.includes(`Te cuento de ${productName}.`)));
     const opening = /^(hola|buenas|buenos dias|buen dia|info|informacion|me interesa|quiero (mas )?info)/.test(text) || /\b(mas informacion|me interesa|quiero saber)\b/.test(text);
-    if (productName && prices.length && opening && !introduced) {
-      const what = facts.split('\n').slice(2).find((line) => !prices.includes(line));
-      return say([`¡Hola! Te cuento de ${productName}.`, what, prices.join('\n')].filter(Boolean).join('\n\n') + invite);
-    }
+    if (productName && prices.length && ((opening && !introduced) || switched)) return present();
+    // Varios productos y ninguno elegido: se ofrece la lista una vez.
+    if (!productName && catalog.length > 1 && !previous.startsWith(CATALOG_QUESTION)) return showCatalog();
     return handoff('El vendedor automático no tiene una respuesta cargada para este mensaje.');
   }
 }

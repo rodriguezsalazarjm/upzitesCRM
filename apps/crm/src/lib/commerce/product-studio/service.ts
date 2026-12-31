@@ -4,6 +4,7 @@ import { recordAudit } from '../../domain/audit';
 import { assertFeature } from '../../entitlements';
 import { canManageWorkspaceSettings } from '../../workspace-roles';
 import { SOLD_ORDER_STATUSES } from '../../dashboard/widgets/loaders/commerce';
+import { readExternalCheckoutUrl } from '../external-checkout';
 import { productCheckoutUrl } from '../product-link';
 import { copyCover, coverBelongsTo, readCover, removeCoverObject, storeCover, type CoverRef } from './cover';
 import {
@@ -163,6 +164,7 @@ export async function createStudioProduct(actor: StudioActor, raw: unknown) {
         type: input.type,
         currency: input.currency,
         status: ProductStatus.DRAFT,
+        ...(input.externalCheckoutUrl ? { metadata: { externalCheckoutUrl: input.externalCheckoutUrl } } : {}),
         variants: {
           create: [
             { name: 'Estándar', sku: input.sku, priceMinor: input.basePrice, isDefault: true, isActive: !hasOptions, inventory: null },
@@ -202,6 +204,9 @@ export async function saveStudioProduct(actor: StudioActor, productId: string, r
     await assertSkusFree(tx, actor.workspaceId, product.id, input);
     if (input.currency !== product.currency) await assertOffersKeepCurrency(tx, actor.workspaceId, product.id, input.currency);
     const hasOptions = input.variants.length > 0;
+    const metadata = metaOf(product.metadata);
+    if (input.externalCheckoutUrl) metadata.externalCheckoutUrl = input.externalCheckoutUrl;
+    else if (input.externalCheckoutUrl === null) delete metadata.externalCheckoutUrl;
 
     await tx.product.update({
       where: { id: product.id },
@@ -210,6 +215,7 @@ export async function saveStudioProduct(actor: StudioActor, productId: string, r
         description: input.description || null,
         type: input.type,
         currency: input.currency,
+        ...(input.externalCheckoutUrl === undefined ? {} : { metadata: metadata as Prisma.InputJsonValue }),
       },
     });
 
@@ -331,6 +337,7 @@ export async function duplicateStudioProduct(actor: StudioActor, productId: stri
     await lockWorkspaceCatalog(tx, actor.workspaceId);
     const source = await loadOwned(tx, actor.workspaceId, productId);
     const offers = await tx.productOffer.findMany({ where: { workspaceId: actor.workspaceId, productId: source.id, archivedAt: null } });
+    const externalCheckoutUrl = readExternalCheckoutUrl(source.metadata);
     const copy = await tx.product.create({
       data: {
         workspaceId: actor.workspaceId,
@@ -339,6 +346,7 @@ export async function duplicateStudioProduct(actor: StudioActor, productId: stri
         type: source.type,
         currency: source.currency,
         status: ProductStatus.DRAFT,
+        ...(externalCheckoutUrl ? { metadata: { externalCheckoutUrl } } : {}),
         variants: {
           create: source.variants.map((variant) => ({
             name: variant.name,
@@ -542,6 +550,7 @@ export async function getStudioProduct(workspaceId: string, productId: string) {
   const cover = readCover(product.metadata);
   const variants = product.variants.map((variant) => ({ id: variant.id, isDefault: variant.isDefault, isActive: variant.isActive, price: variant.priceMinor }));
   const base = product.variants.find((variant) => variant.isDefault) ?? null;
+  const externalCheckoutUrl = readExternalCheckoutUrl(product.metadata);
   return {
     id: product.id,
     name: product.name,
@@ -559,7 +568,8 @@ export async function getStudioProduct(workspaceId: string, productId: string) {
     cover: cover ? { version: cover.uploadedAt || cover.key } : null,
     priceFrom: priceFrom(variants),
     publishBlockers: publishBlockers({ name: product.name, currency: product.currency, variants }),
-    checkoutUrl: product.status === ProductStatus.ACTIVE ? productCheckoutUrl(product.id) : null,
+    checkoutUrl: product.status === ProductStatus.ACTIVE ? (externalCheckoutUrl ?? productCheckoutUrl(product.id)) : null,
+    externalCheckoutUrl,
     syncedFromShopify: Boolean(product.connectionId),
     updatedAt: product.updatedAt,
     createdAt: product.createdAt,

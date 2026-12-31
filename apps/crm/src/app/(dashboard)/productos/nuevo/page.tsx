@@ -27,7 +27,7 @@ export default async function NewProductPage() {
           <PlanLockedNotice workspaceId={user.workspace.id} feature="commerce.products" />
           <p className="text-sm text-soft">Se guarda como borrador: nadie puede comprarlo hasta que lo publiques. La portada y las ofertas se configuran después de crearlo.</p>
           <ProductEditor
-            product={{ id: null, name: '', description: '', type, currency: 'CLP', basePrice: 0, sku: null, options: [] }}
+            product={{ id: null, name: '', description: '', type, currency: 'CLP', basePrice: 0, sku: null, externalCheckoutUrl: null, options: [] }}
             canEdit
           />
         </div>

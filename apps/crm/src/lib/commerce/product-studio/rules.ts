@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { CURRENCY_EXPONENT } from '../../billing/money';
+import { externalCheckoutUrlSchema } from '../external-checkout';
 import { exponentOf, formatMinor, majorText } from '../money';
 
 export { exponentOf, formatMinor };
@@ -147,6 +148,8 @@ export const productInputSchema = z
     basePrice: priceSchema,
     sku: skuSchema,
     variants: z.array(variantInputSchema).max(MAX_VARIANTS, `Máximo ${MAX_VARIANTS} variantes.`).default([]),
+    /** Pagina externa donde se compra; null = se cobra en Flow (ver external-checkout). */
+    externalCheckoutUrl: externalCheckoutUrlSchema,
     // Las ofertas (bump y upsell) se editan aparte, en lib/commerce/offers.
   })
   .strict()

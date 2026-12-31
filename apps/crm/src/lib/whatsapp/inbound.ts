@@ -21,6 +21,7 @@ import { cancelForContact } from '../domain';
 import { safely, stopFollowUpsOnReply } from '../followups/stop';
 import { emitDomainEvent } from '../automation/emit';
 import { scheduleAgentRun } from '../agents/dispatch';
+import { CHOOSABLE_PRODUCT, chosenProduct, lastReplyIn } from '../channels/agent-settings';
 import { findProductByRef } from './product-link';
 import { recordAudit } from '../domain/audit';
 import { startFlowRun } from '../automations/engine';
@@ -401,7 +402,12 @@ async function applyInboundMessage(event: NormalizedInboundMessage) {
 
   // Enlace de WhatsApp de un producto (Messenger, Instagram, Marketplace): la
   // referencia escrita en el mensaje dice que producto quiere.
-  const referredProductId = conversation ? await findProductByRef(channel.workspaceId, event.text) : null;
+  // Sin referencia, vale que el cliente nombre otro producto o elija de la lista.
+  let referredProductId = conversation ? await findProductByRef(channel.workspaceId, event.text) : null;
+  if (conversation && !referredProductId && event.text) {
+    const products = await prisma.product.findMany({ where: { workspaceId: channel.workspaceId, status: 'ACTIVE' }, select: CHOOSABLE_PRODUCT });
+    if (products.length > 1) referredProductId = chosenProduct(products, event.text, await lastReplyIn(channel.workspaceId, conversation.id));
+  }
   if (conversation && referredProductId && referredProductId !== conversation.productId) {
     await prisma.conversation.updateMany({ where: { id: conversation.id, workspaceId: channel.workspaceId }, data: { productId: referredProductId } });
     conversation.productId = referredProductId;

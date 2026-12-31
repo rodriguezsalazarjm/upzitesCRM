@@ -14,7 +14,7 @@ import type { StudioProductStatus } from '@/lib/commerce/product-studio/rules';
  * Enlace de compra del producto. Solo existe con el producto publicado: un
  * borrador no finge tener un checkout operativo.
  */
-export function CheckoutLinkCard({ productId, status, checkoutUrl }: { productId: string; status: StudioProductStatus; checkoutUrl: string | null }) {
+export function CheckoutLinkCard({ productId, status, checkoutUrl, external = false }: { productId: string; status: StudioProductStatus; checkoutUrl: string | null; external?: boolean }) {
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState(false);
 
@@ -33,7 +33,7 @@ export function CheckoutLinkCard({ productId, status, checkoutUrl }: { productId
   return (
     <SettingsCard
       title="Checkout"
-      description="Comparte este enlace: el comprador elige la opción, deja sus datos y paga en el checkout seguro."
+      description={external ? 'Este producto se compra en tu otra web. Las ventas se ven allá, no en las métricas de Flow.' : 'Comparte este enlace: el comprador elige la opción, deja sus datos y paga en el checkout seguro.'}
       actions={
         status === 'ACTIVE' ? <StatusBadge tone="success">Publicado</StatusBadge> : status === 'ARCHIVED' ? <StatusBadge tone="neutral">Archivado</StatusBadge> : <StatusBadge tone="draft">Sin publicar</StatusBadge>
       }
@@ -51,7 +51,7 @@ export function CheckoutLinkCard({ productId, status, checkoutUrl }: { productId
             <Button asChild variant="outline" size="sm">
               <a href={checkoutUrl} target="_blank" rel="noopener noreferrer">
                 <ExternalLink aria-hidden />
-                Ver checkout
+                {external ? 'Abrir página' : 'Ver checkout'}
               </a>
             </Button>
             <Button asChild variant="ghost" size="sm">

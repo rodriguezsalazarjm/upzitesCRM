@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { notFound } from 'next/navigation';
+import { notFound, redirect } from 'next/navigation';
 import { loadPublicProduct } from '@/lib/commerce/product-checkout';
 import { ProductPurchase } from '@/components/products/product-purchase';
 
@@ -41,6 +41,7 @@ export default async function ProductBuyPage({ params, searchParams }: { params:
 
   if (!view.ok) {
     if (view.reason === 'NOT_FOUND') notFound();
+    if (view.reason === 'EXTERNAL') redirect(view.url);
     return (
       <Shell>
         <p className="text-sm font-semibold text-slate-900">Este producto no está disponible</p>

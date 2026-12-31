@@ -12,7 +12,7 @@ import { prisma } from '../prisma';
 import { emitDomainEvent } from '../automation/emit';
 import { safely, stopFollowUpsOnReply } from '../followups/stop';
 import { matchAndStartFlowsForChannelEvent } from '../automations/triggers';
-import { pickProduct, readChannelAgent } from './agent-settings';
+import { CHOOSABLE_PRODUCT, lastReplyIn, pickProduct, readChannelAgent } from './agent-settings';
 import { resolveContactForChannelIdentity } from './identity';
 
 const MESSAGING_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -141,8 +141,8 @@ export async function processChannelEvent(eventId: string) {
     if (agent.enabled && flows?.started === 0 && event.type === 'DM_RECEIVED' && text) {
       const flowInProgress = await prisma.automationFlowRun.count({ where: { workspaceId: event.workspaceId, conversationId: conversation.id, status: { in: ['RUNNING', 'WAITING'] } } });
       if (flowInProgress === 0) {
-        const products = await prisma.product.findMany({ where: { workspaceId: event.workspaceId, status: 'ACTIVE' }, select: { id: true, name: true } });
-        const productId = pickProduct(products, text, conversation.productId, agent.productId);
+        const products = await prisma.product.findMany({ where: { workspaceId: event.workspaceId, status: 'ACTIVE' }, select: CHOOSABLE_PRODUCT });
+        const productId = pickProduct(products, text, conversation.productId, agent.productId, await lastReplyIn(event.workspaceId, conversation.id));
         if (productId && productId !== conversation.productId) {
           await prisma.conversation.update({ where: { id: conversation.id }, data: { productId } });
         }

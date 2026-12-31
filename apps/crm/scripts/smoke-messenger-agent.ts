@@ -12,6 +12,9 @@ import { runAgent } from '../src/lib/agents/runner';
 import { assignCompSubscription } from '../src/lib/billing/subscription-admin';
 import { pickProduct } from '../src/lib/channels/agent-settings';
 import { processChannelEvent } from '../src/lib/channels/process';
+import { loadPublicProduct, startProductCheckout } from '../src/lib/commerce/product-checkout';
+import { productCheckoutUrl } from '../src/lib/commerce/product-link';
+import { duplicateStudioProduct, getStudioProduct, saveStudioProduct } from '../src/lib/commerce/product-studio/service';
 import { encryptSecret } from '../src/lib/crypto';
 import { ingestMessengerWebhook } from '../src/lib/messenger/inbound';
 import { crossTenantPrisma, prisma } from '../src/lib/prisma';
@@ -109,8 +112,63 @@ try {
   const pay = await messenger('C', 'lo quiero');
   check('Con "enlace de pago" cierra en el mismo Messenger', pay.conversation?.productId === recipes.id && /https?:\/\//.test(pay.reply ?? '') && !/wa\.me/.test(pay.reply ?? ''), pay);
 
+  // Producto que se vende en otra web (p. ej. UPZITES LAB): se envia ese enlace, sin pedido.
+  const actor = { userId: created.user.id, workspaceId, role: 'OWNER' as const };
+  const external = 'https://tienda.example.com/recetario?ref=chat';
+  const editable = { name: 'Recetario vegano', description: 'Sobre Recetario vegano.', type: 'DIGITAL', currency: 'CLP', basePrice: 4990, variants: [] };
+  await saveStudioProduct(actor, recipes.id, { ...editable, externalCheckoutUrl: external });
+  const orders = await prisma.customerOrder.count({ where: { workspaceId } });
+  const again = await messenger('C', 'sí');
+  check('También a quien ya tenía un pedido pendiente aquí', Boolean(again.reply?.includes(external)), again);
+  await messenger('D', 'me interesa el recetario vegano');
+  const outside = await messenger('D', 'lo quiero');
+  check('Con enlace externo envía esa página', outside.conversation?.productId === recipes.id && Boolean(outside.reply?.includes(external)), outside);
+  const key = new URL(productCheckoutUrl(recipes.id)).searchParams.get('k');
+  const publicView = await loadPublicProduct(recipes.id, key);
+  const oldForm = await startProductCheckout(recipes.id, key, { name: 'Ana', email: 'ana@example.com' });
+  check('El enlace antiguo de Flow lleva a la web externa y no cobra', !publicView.ok && publicView.reason === 'EXTERNAL' && !oldForm.ok, { publicView, oldForm });
+  check('Ninguna venta externa crea pedidos en Flow', (await prisma.customerOrder.count({ where: { workspaceId } })) === orders);
+  await saveStudioProduct(actor, recipes.id, editable);
+  const kept = (await getStudioProduct(workspaceId, recipes.id)).externalCheckoutUrl;
+  const copy = await duplicateStudioProduct(actor, recipes.id);
+  const copied = (await getStudioProduct(workspaceId, copy.id)).externalCheckoutUrl;
+  await saveStudioProduct(actor, recipes.id, { ...editable, externalCheckoutUrl: null });
+  const cleared = await getStudioProduct(workspaceId, recipes.id);
+  check('Se conserva al editar, se copia al duplicar y se puede quitar', kept === external && copied === external && cleared.externalCheckoutUrl === null && cleared.checkoutUrl !== external, { kept, copied, cleared: cleared.checkoutUrl });
+
   const list = [devotional, recipes];
   check('Cambia de producto solo si nombra otro completo', pickProduct(list, 'mejor el recetario vegano', devotional.id, null) === recipes.id && pickProduct(list, 'y el recetario?', devotional.id, null) === devotional.id && pickProduct(list, 'hola', null, null) === null);
+  // Un negocio con varios productos en la misma cuenta: el cliente elige de la lista.
+  const couples = await prisma.product.create({ data: { workspaceId, name: 'Entre Nosotros', description: 'Juego de cartas para parejas.', type: 'DIGITAL', status: 'ACTIVE', currency: 'CLP', variants: { create: { name: 'Única', priceMinor: 9990, isDefault: true } }, assets: { create: { workspaceId, kind: 'LINK', format: 'LINK', name: 'Acceso', target: 'https://example.test/app' } } } });
+  const kitchen = await prisma.product.create({ data: { workspaceId, name: 'Cocina una vez, come toda la semana', description: 'Una tarde de cocina.', type: 'DIGITAL', status: 'ACTIVE', currency: 'CLP', metadata: { externalCheckoutUrl: 'https://cocina.example.com/' }, variants: { create: { name: 'Única', priceMinor: 12990, isDefault: true } } } });
+  const menu = await messenger('E', 'hola');
+  const lines = menu.reply?.split('\n').filter((line) => /^\d+\. /.test(line)) ?? [];
+  check('Con varios productos ofrece la lista con precios', menu.conversation?.productId === null && lines.length === 4 && lines.every((line) => line.includes('$')), menu);
+  const number = lines.find((line) => line.includes('Cocina una vez'))?.match(/^\d+/)?.[0] ?? '';
+  const byNumber = await messenger('E', `el ${number}`);
+  check('Elige por número y presenta ese producto', byNumber.conversation?.productId === kitchen.id && /Te cuento de Cocina una vez[\s\S]+\$12\.990/.test(byNumber.reply ?? ''), byNumber);
+  const other = await messenger('E', 'qué otros productos tienen?');
+  const byTopic = await messenger('E', 'el de parejas');
+  check('Vuelve a mostrar la lista y elige por tema', /1\. /.test(other.reply ?? '') && byTopic.conversation?.productId === couples.id && /Te cuento de Entre Nosotros/.test(byTopic.reply ?? ''), { other, byTopic });
+  const back = await messenger('E', 'mejor cocina una vez');
+  check('Cambia al nombrar otro producto', back.conversation?.productId === kitchen.id && /Cocina una vez/.test(back.reply ?? ''), back);
+  const bought = await messenger('E', 'sí, lo quiero');
+  check('Y cierra con la página de ese producto', Boolean(bought.reply?.includes('https://cocina.example.com/')) && !/\$/.test(bought.reply ?? ''), bought);
+
+  let inbound = 0;
+  async function whatsappSays(text: string) {
+    inbound += 1;
+    const body = { object: 'whatsapp_business_account', entry: [{ id: channel.wabaId, changes: [{ field: 'messages', value: { messaging_product: 'whatsapp', metadata: { display_phone_number: '56912345678', phone_number_id: channel.phoneNumberId }, contacts: [{ wa_id: '56911112222', profile: { name: 'Eva' } }], messages: [{ from: '56911112222', id: `wamid.m${inbound}.${stamp}`, timestamp: String(Math.floor(Date.now() / 1000)), type: 'text', text: { body: text } }] } }] }] };
+    const event = await ingestWebhookEvent(JSON.stringify(body), body as never);
+    if (event.events > 0) await processWebhookEvent(event.eventId);
+    const conversation = await prisma.conversation.findFirstOrThrow({ where: { workspaceId, channelId: channel.id, contact: { firstName: 'Eva' } } });
+    await prisma.job.updateMany({ where: { workspaceId, type: 'RUN_AGENT', dedupeKey: `agent:${conversation.id}` }, data: { status: 'DONE', dedupeKey: null } });
+    const result = await runAgent({ workspaceId, conversationId: conversation.id });
+    return { productId: conversation.productId, reply: result.reply ?? null, result };
+  }
+  const waMenu = await whatsappSays('Hola, quiero información');
+  const waPick = await whatsappSays('entre nosotros');
+  check('En WhatsApp también ofrece la lista y cambia de producto', /1\. /.test(waMenu.reply ?? '') && waPick.productId === couples.id && /Te cuento de Entre Nosotros/.test(waPick.reply ?? ''), { waMenu, waPick });
 } finally {
   await crossTenantPrisma.platformAuditLog.deleteMany({ where: { OR: [{ targetWorkspaceId: workspaceId }, { actorUserId: created.user.id }] } });
   await crossTenantPrisma.workspace.deleteMany({ where: { id: workspaceId } });

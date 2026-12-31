@@ -54,6 +54,25 @@ const emptyBrain = (product: { id: string; updatedAt: Date }): BrainRecord => ({
   salesTone: null, prohibitedClaims: null, askWhen: null, offerWhen: null, checkoutWhen: null, insistWhen: null, stopWhen: null, handoffWhen: null, specialInstructions: null,
 });
 
+/** Con mas productos una lista por chat deja de servir. */
+const CATALOG_MAX = 10;
+
+/** Los productos publicados, para ofrecer la lista cuando hay varios. */
+export async function loadCatalogLayer(workspaceId: string) {
+  const { prisma } = await import('../prisma');
+  const products = await prisma.product.findMany({
+    where: { workspaceId, status: 'ACTIVE', variants: { some: { isActive: true } } },
+    orderBy: { name: 'asc' },
+    take: CATALOG_MAX + 1,
+    select: { name: true, currency: true, variants: { where: { isActive: true }, orderBy: { priceMinor: 'asc' }, select: { priceMinor: true } } },
+  });
+  if (products.length < 2 || products.length > CATALOG_MAX) return '';
+  return section('AVAILABLE PRODUCTS', products.map((product, index) => {
+    const from = product.variants.length > 1 && product.variants[0].priceMinor !== product.variants.at(-1)!.priceMinor ? 'desde ' : '';
+    return `${index + 1}. ${product.name} — ${from}${formatMinor(product.variants[0].priceMinor, product.currency)}`;
+  }));
+}
+
 export async function loadProductSalesLayer(workspaceId: string, productId: string | null) {
   if (!productId) return null;
   const { prisma } = await import('../prisma');

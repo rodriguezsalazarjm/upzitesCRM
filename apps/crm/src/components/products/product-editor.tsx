@@ -11,6 +11,7 @@ import { SaveBar, type SaveState } from '@/components/ui/save-bar';
 import { Select } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
+import { EXTERNAL_URL_MAX } from '@/lib/commerce/external-checkout';
 import {
   CURRENCY_LABEL,
   DESCRIPTION_MAX,
@@ -36,6 +37,7 @@ export type EditorProduct = {
   currency: StudioCurrency;
   basePrice: number;
   sku: string | null;
+  externalCheckoutUrl: string | null;
   options: EditorOption[];
 };
 
@@ -48,6 +50,7 @@ type FormState = {
   currency: StudioCurrency;
   basePrice: string;
   sku: string;
+  externalCheckoutUrl: string;
   rows: Row[];
 };
 
@@ -59,6 +62,7 @@ function toState(product: EditorProduct): FormState {
     currency: product.currency,
     basePrice: product.id ? minorToInput(product.basePrice, product.currency) : '',
     sku: product.sku ?? '',
+    externalCheckoutUrl: product.externalCheckoutUrl ?? '',
     rows: product.options.map((option) => ({ key: option.id, id: option.id, name: option.name, sku: option.sku ?? '', price: minorToInput(option.price, product.currency), isActive: option.isActive })),
   };
 }
@@ -134,6 +138,7 @@ export function ProductEditor({
         currency: form.currency,
         basePrice: basePrice ?? 0,
         sku: form.sku.trim() || null,
+        externalCheckoutUrl: form.externalCheckoutUrl.trim() || null,
         variants: rows,
       },
     };
@@ -252,6 +257,17 @@ export function ProductEditor({
             )}
           </div>
           {hasVariants && <p className="mt-3 text-xs leading-5 text-soft">Este producto tiene variantes: cada una define su propio precio y SKU.</p>}
+        </SettingsCard>
+
+        <SettingsCard title="Dónde se compra" description="Déjalo vacío para cobrar aquí. Si ya vendes en otra web, pega su enlace y enviaremos ahí a tus clientes.">
+          <FormField
+            label="Enlace de compra externo (opcional)"
+            htmlFor="product-external-url"
+            description={form.externalCheckoutUrl.trim() ? 'El pago y la entrega ocurren en esa web. Mantén aquí el mismo precio: es el que verán tus clientes en el chat.' : undefined}
+            error={err('externalCheckoutUrl')}
+          >
+            <Input type="url" inputMode="url" autoComplete="off" value={form.externalCheckoutUrl} maxLength={EXTERNAL_URL_MAX} placeholder="https://" onChange={(event) => update({ externalCheckoutUrl: event.target.value })} />
+          </FormField>
         </SettingsCard>
 
         <SettingsCard
