@@ -21,6 +21,7 @@ import { cancelForContact } from '../domain';
 import { safely, stopFollowUpsOnReply } from '../followups/stop';
 import { emitDomainEvent } from '../automation/emit';
 import { scheduleAgentRun } from '../agents/dispatch';
+import { findProductByRef } from './product-link';
 import { recordAudit } from '../domain/audit';
 import { startFlowRun } from '../automations/engine';
 import { triggerMatchesEvent } from '../automations/triggers';
@@ -396,6 +397,14 @@ async function applyInboundMessage(event: NormalizedInboundMessage) {
         warnings: route?.productUnavailable ? ['el producto de la campaña no está activo'] : [],
       },
     });
+  }
+
+  // Enlace de WhatsApp de un producto (Messenger, Instagram, Marketplace): la
+  // referencia escrita en el mensaje dice que producto quiere.
+  const referredProductId = conversation ? await findProductByRef(channel.workspaceId, event.text) : null;
+  if (conversation && referredProductId && referredProductId !== conversation.productId) {
+    await prisma.conversation.updateMany({ where: { id: conversation.id, workspaceId: channel.workspaceId }, data: { productId: referredProductId } });
+    conversation.productId = referredProductId;
   }
 
   // Punto 8: contexto del numero (producto, agente, automatizacion, fallback).

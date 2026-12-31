@@ -19,6 +19,7 @@ import {
   type ModelMessage,
   type ModelProvider,
 } from './provider';
+import { readChannelAgent } from '../channels/agent-settings';
 import { defaultAgentProvider } from './rules-provider';
 import { toolByName, toolSpecsFor, type ToolContext } from './tools';
 import { refreshConversationSummary } from './summary';
@@ -140,6 +141,13 @@ async function publishedVersion(workspaceId: string, kind: AgentKind, versionId?
  * El orden de los chequeos importa: primero lo que puede abortar sin costo
  * (modo humano, lock), y solo despues se llama al modelo.
  */
+/** Con que se cierra la venta: enlace de pago, o pasar al cliente a WhatsApp si la cuenta lo pide. */
+function closingTools(allowed: string[], channelMetadata: unknown) {
+  const agent = readChannelAgent(channelMetadata);
+  if (!agent.enabled || agent.closeOn !== 'WHATSAPP') return [...new Set([...allowed, 'createCheckoutLink'])];
+  return [...new Set([...allowed.filter((tool) => tool !== 'createCheckoutLink' && tool !== 'create_checkout'), 'createWhatsAppHandoff'])];
+}
+
 export async function runAgent(input: RunAgentInput): Promise<RunAgentResult> {
   const conversation = await prisma.conversation.findFirst({
     where: { id: input.conversationId, workspaceId: input.workspaceId },
@@ -147,6 +155,7 @@ export async function runAgent(input: RunAgentInput): Promise<RunAgentResult> {
       contact: { select: { id: true, firstName: true, lastName: true } },
       workspace: { select: { name: true } },
       product: { select: { id: true } },
+      channelAccount: { select: { metadata: true } },
     },
   });
 
@@ -285,7 +294,7 @@ export async function runAgent(input: RunAgentInput): Promise<RunAgentResult> {
         allowedTools: input.allowedTools
           ? published.version.allowedTools.filter(t => input.allowedTools!.includes(t))
           : conversation.product
-            ? [...new Set([...published.version.allowedTools, 'createCheckoutLink'])]
+            ? closingTools(published.version.allowedTools, conversation.channelAccount?.metadata)
             : published.version.allowedTools,
         maxSteps: Math.min(published.version.maxSteps, input.maxTurns ?? published.version.maxSteps),
       },

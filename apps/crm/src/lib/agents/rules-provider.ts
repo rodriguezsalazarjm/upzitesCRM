@@ -17,7 +17,7 @@ const STOPWORDS = new Set(
 const plain = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 
 /** Palabras con significado, recortadas para que "recibo" y "recibir" coincidan. */
-function terms(text: string) {
+export function terms(text: string) {
   return new Set(plain(text).split(/[^a-z0-9]+/).filter((word) => word.length > 3 && !STOPWORDS.has(word)).map((word) => word.slice(0, 5)));
 }
 
@@ -66,6 +66,11 @@ export class RulesProvider implements ModelProvider {
 
     const answered = input.messages.at(-1);
     if (answered?.role === 'tool') {
+      if (answered.name === 'createWhatsAppHandoff') {
+        const handedOff = JSON.parse(answered.content) as { ok: boolean; data?: { whatsappUrl?: string } };
+        if (!handedOff.ok || !handedOff.data?.whatsappUrl) return handoff('El cliente quiere comprar y no hay un WhatsApp conectado para cerrar.');
+        return say(`¡Excelente! Terminemos tu compra por WhatsApp. Toca el enlace y envía el mensaje que ya viene escrito:\n${handedOff.data.whatsappUrl}`);
+      }
       if (answered.name !== 'createCheckoutLink') return handoff('Hace falta que una persona siga esta conversación.');
       const result = JSON.parse(answered.content) as { ok: boolean; data?: { checkoutUrl?: string; displayName?: string; displayPrice?: string; simulated?: boolean } };
       if (!result.ok || !result.data?.checkoutUrl) return handoff('El cliente quiere comprar y no se pudo crear el enlace de pago.');
@@ -77,8 +82,10 @@ export class RulesProvider implements ModelProvider {
     const facts = block(input.instructions, 'PRODUCT FACTS');
     const productName = facts.match(/^Nombre: (.+)$/m)?.[1] ?? null;
     const prices = facts.split('\n').filter((line) => /^[^\n]+: (US)?\$\s?[\d.,]+$/.test(line));
-    const canBuy = Boolean(productName) && tools.includes('createCheckoutLink') && /ACTIVE_PRODUCT_ID=/.test(input.instructions);
-    const invite = canBuy ? '\n\n¿Lo quieres? Responde "sí" y te envío el enlace de pago.' : '';
+    const closing = ['createWhatsAppHandoff', 'createCheckoutLink'].find((name) => tools.includes(name));
+    const canBuy = Boolean(productName) && Boolean(closing) && /ACTIVE_PRODUCT_ID=/.test(input.instructions);
+    const next = closing === 'createWhatsAppHandoff' ? 'cerramos tu compra por WhatsApp' : 'te envío el enlace de pago';
+    const invite = canBuy ? `\n\n¿Lo quieres? Responde "sí" y ${next}.` : '';
 
     // Un adjunto o un "ya pagué" lo revisa una persona: el pago lo confirma el sistema, no el chat.
     if (/^\[.+ recibido, sin texto\]$/.test(last) || /\b(ya pague|pague|transferi|comprobante|reembolso|devolver|reclamo|no (me )?llego|no funciona|no puedo (entrar|abrir|descargar))\b/.test(text)) {
@@ -87,7 +94,7 @@ export class RulesProvider implements ModelProvider {
     if (/\b(no me interesa|no gracias|no me escrib\w+|no me contact\w+|no quiero)\b/.test(text)) {
       return say('Entendido, no te escribo más por esto. Si cambias de opinión, aquí estoy.');
     }
-    if (canBuy && isClearPurchaseConfirmation(last)) return call('createCheckoutLink');
+    if (canBuy && closing && isClearPurchaseConfirmation(last)) return call(closing);
 
     const objections = pairs(block(input.instructions, 'OBJECTIONS'), 'Objeción', 'Respuesta sugerida');
     const expensive = /\b(caro|cara|costoso|costosa|no me alcanza|muy alto)\b/;

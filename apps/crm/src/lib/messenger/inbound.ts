@@ -15,7 +15,7 @@ type RawPageEntry = {
   id: string;
   messaging?: Array<{
     sender?: { id?: string };
-    message?: { text?: string };
+    message?: { text?: string; is_echo?: boolean };
     referral?: { ref?: string; source?: string };
     postback?: { referral?: { ref?: string } };
   }>;
@@ -49,9 +49,12 @@ export async function ingestMessengerWebhook(parsed: unknown): Promise<{ events:
 
     for (const item of entry.messaging ?? []) {
       const senderId = item.sender?.id;
-      if (!senderId) continue;
+      // Los ecos son nuestras propias respuestas: sin esto el agente se contestaria solo.
+      if (!senderId || senderId === entry.id || item.message?.is_echo) continue;
 
       const ref = item.referral?.ref ?? item.postback?.referral?.ref;
+      // Avisos de entrega y lectura: no son mensajes.
+      if (!item.message && !ref) continue;
       let type: ChannelEventType = 'DM_RECEIVED';
       let content: Record<string, unknown> = { text: item.message?.text ?? null };
       if (!item.message && ref) {

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { Loader2, RefreshCw, Unplug } from 'lucide-react';
+import { ChannelAgentSettings } from '@/components/channels/channel-agent-settings';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -148,6 +149,7 @@ export function MetaChannelCard(props: {
                 <li>Última respuesta enviada: {date(account.lastReplyAt ?? null) ?? 'ninguna todavía'}</li>
               </ul>
             )}
+            {props.channel !== 'TIKTOK' && account.status === 'CONNECTED' && <ChannelAgentSettings channelAccountId={account.id} canManage={Boolean(status?.canManage)} />}
             {status?.canManage && (
               <div className="flex flex-wrap gap-2 pt-1">
                 <Button

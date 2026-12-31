@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
 import { requireCurrentUser } from '@/lib/auth';
+import { metadataKeepingAgent } from '@/lib/channels/agent-settings';
 import { canManageChannels } from '@/lib/conversations';
 import { encryptSecret } from '@/lib/crypto';
 import { recordAudit } from '@/lib/domain/audit';
@@ -71,7 +72,7 @@ export async function POST(request: Request) {
       lastVerifiedAt: new Date(),
       lastErrorCode: null,
       lastError: null,
-      metadata: { authorization: { mechanism: 'FACEBOOK_LOGIN', tokenType: 'PAGE', pageId: page.id } },
+      metadata: await metadataKeepingAgent(user.workspace.id, 'MESSENGER', page.id, { authorization: { mechanism: 'FACEBOOK_LOGIN', tokenType: 'PAGE', pageId: page.id } }),
     },
   });
 

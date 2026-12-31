@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
 import { requireCurrentUser } from '@/lib/auth';
+import { metadataKeepingAgent } from '@/lib/channels/agent-settings';
 import { canManageChannels } from '@/lib/conversations';
 import { encryptSecret } from '@/lib/crypto';
 import { recordAudit } from '@/lib/domain/audit';
@@ -126,7 +127,7 @@ export async function GET(request: Request) {
         lastVerifiedAt: new Date(),
         lastErrorCode: null,
         lastError: null,
-        metadata: { authorization: { mechanism: 'INSTAGRAM_LOGIN', tokenType: 'INSTAGRAM_USER', instagramAccountId: profile.id } },
+        metadata: await metadataKeepingAgent(user.workspace.id, 'INSTAGRAM', profile.id, { authorization: { mechanism: 'INSTAGRAM_LOGIN', tokenType: 'INSTAGRAM_USER', instagramAccountId: profile.id } }),
       },
     });
 

@@ -48,6 +48,12 @@ export function buildProductSalesContext(input: {
   ].filter(Boolean).join('\n\n');
 }
 
+const emptyBrain = (product: { id: string; updatedAt: Date }): BrainRecord => ({
+  id: product.id, productId: product.id, updatedAt: product.updatedAt, productWhat: null, idealFor: null, problems: null, benefits: null,
+  differentiators: null, targetAudience: null, buyerPersona: null, faqs: [], objections: [], socialProof: null, guarantee: null, policies: null,
+  salesTone: null, prohibitedClaims: null, askWhen: null, offerWhen: null, checkoutWhen: null, insistWhen: null, stopWhen: null, handoffWhen: null, specialInstructions: null,
+});
+
 export async function loadProductSalesLayer(workspaceId: string, productId: string | null) {
   if (!productId) return null;
   const { prisma } = await import('../prisma');
@@ -55,11 +61,14 @@ export async function loadProductSalesLayer(workspaceId: string, productId: stri
     where: { id: productId, workspaceId },
     include: { salesBrain: true, variants: { orderBy: [{ isDefault: 'desc' }, { createdAt: 'asc' }] } },
   });
-  if (!product?.salesBrain || product.salesBrain.workspaceId !== workspaceId) return null;
+  if (!product || (product.salesBrain && product.salesBrain.workspaceId !== workspaceId)) return null;
+  // Sin ficha de ventas el producto igual tiene nombre, descripcion y precio:
+  // con eso ya se puede responder y cobrar.
+  const brain = product.salesBrain ?? emptyBrain(product);
   return {
     productId: product.id,
-    contextId: product.salesBrain.id,
-    updatedAt: product.salesBrain.updatedAt,
-    content: buildProductSalesContext({ product, brain: product.salesBrain }),
+    contextId: brain.id,
+    updatedAt: brain.updatedAt,
+    content: buildProductSalesContext({ product, brain }),
   };
 }

@@ -1,4 +1,5 @@
 import { isPurchaseConfirmation } from './purchase-intent';
+import { buildProductWhatsAppUrl, salesWhatsAppNumber } from '../whatsapp/product-link';
 import { z } from 'zod';
 import { formatMinor, priceView } from '../commerce/money';
 import {
@@ -913,6 +914,18 @@ AGENT_TOOLS.push(
     const result = await AGENT_TOOLS.find(t => t.name === 'create_checkout')!.execute({ variantId: variant.id, quantity: 1 }, ctx);
     if (!result.ok) return result;
     return { ok: true, data: { ...(result.data as Record<string, unknown>), displayName: product.name, displayPrice: formatMinor(variant.priceMinor, product.currency), currency: product.currency } };
+  } },
+  { name: 'createWhatsAppHandoff', description: 'Cuando el cliente confirma que quiere comprar en Instagram o Messenger, devuelve el enlace de WhatsApp del negocio para cerrar la venta del producto activo. Enviale el enlace tal cual.', schema: activeProductCheckoutArgsSchema, hasSideEffects: false, execute: async (args, ctx) => {
+    if (!activeProductCheckoutArgsSchema.safeParse(args).success || !ctx.productId || !ctx.conversationId) return { ok: false, error: 'No hay un producto activo para esta conversación.' };
+    const [product, inbound, phone] = await Promise.all([
+      prisma.product.findFirst({ where: { id: ctx.productId, workspaceId: ctx.workspaceId, status: 'ACTIVE' }, select: { id: true, name: true } }),
+      prisma.message.findFirst({ where: { workspaceId: ctx.workspaceId, conversationId: ctx.conversationId, direction: 'INBOUND' }, orderBy: { createdAt: 'desc' }, select: { text: true } }),
+      salesWhatsAppNumber(ctx.workspaceId),
+    ]);
+    if (!product) return { ok: false, error: 'Producto no disponible en este workspace.' };
+    if (!isPurchaseConfirmation(inbound?.text ?? '')) return { ok: false, error: 'Se requiere confirmación explícita de intención de compra.' };
+    if (!phone) return { ok: false, error: 'El negocio no tiene un número de WhatsApp conectado.' };
+    return { ok: true, data: { whatsappUrl: buildProductWhatsAppUrl(phone, product), displayName: product.name } };
   } },
   { name: 'updateLeadQualification', description: 'Registra necesidad y presupuesto aportados por el contacto.', schema: z.object({ need: z.string().min(1).max(1000), budget: z.string().max(200).optional() }).strict(), hasSideEffects: true, execute: async (args, ctx) => {
     const parsed = z.object({ need: z.string().min(1).max(1000), budget: z.string().max(200).optional() }).strict().safeParse(args);

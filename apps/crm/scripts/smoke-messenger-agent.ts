@@ -1,0 +1,121 @@
+/**
+ * Messenger -> WhatsApp, de punta a punta contra la base de pruebas: el cliente
+ * escribe a la Pagina, el agente responde, al confirmar recibe el enlace de
+ * WhatsApp, y al llegar ahi Flow reconoce el producto y envia el pago.
+ * La red esta simulada: ningun mensaje sale.
+ *
+ * Uso, desde apps/crm: pnpm exec tsx scripts/smoke-messenger-agent.ts
+ */
+import './fixtures/test-environment';
+import { AgentKind, PlanCode, WhatsAppChannelStatus } from '../generated/prisma/client';
+import { runAgent } from '../src/lib/agents/runner';
+import { assignCompSubscription } from '../src/lib/billing/subscription-admin';
+import { pickProduct } from '../src/lib/channels/agent-settings';
+import { processChannelEvent } from '../src/lib/channels/process';
+import { encryptSecret } from '../src/lib/crypto';
+import { ingestMessengerWebhook } from '../src/lib/messenger/inbound';
+import { crossTenantPrisma, prisma } from '../src/lib/prisma';
+import { createCustomerWorkspace } from '../src/lib/subscription';
+import { ingestWebhookEvent, processWebhookEvent } from '../src/lib/whatsapp/inbound';
+import { GET as getSettings, POST as saveSettings } from '../src/app/api/integrations/channel-agent/route';
+import { asUser } from './fixtures/request-context';
+
+process.env.OPENAI_API_KEY = '';
+process.env.PLATFORM_EMAIL_FROM = '';
+const sent: string[] = [];
+globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+  if (!String(url).startsWith('https://graph.facebook.com/')) throw new Error('Red bloqueada en la prueba.');
+  sent.push((JSON.parse(String(init?.body)) as { message: { text: string } }).message.text);
+  return Response.json({ message_id: `mid-${sent.length}` });
+}) as typeof fetch;
+
+const stamp = Date.now();
+let failures = 0;
+let total = 0;
+function check(name: string, ok: boolean, detail: unknown = '') {
+  total += 1;
+  if (!ok) failures += 1;
+  console.log(`${ok ? 'PASS' : 'FALLA'}  ${name}${ok ? '' : ` — ${JSON.stringify(detail)}`}`);
+}
+
+const created = await createCustomerWorkspace({ companyName: `msgr-${stamp}`, ownerName: 'Owner', email: `msgr-${stamp}@msgr.test`, password: 'contrasena-de-prueba-1234' });
+const workspaceId = created.workspace.id;
+const session = { id: created.user.id, workspaceId };
+try {
+  await assignCompSubscription({ workspaceId, planCode: PlanCode.SCALE, via: 'cli', reason: 'smoke messenger' });
+  await prisma.workspaceActivation.upsert({ where: { workspaceId }, create: { workspaceId, status: 'ACTIVE', activatedAt: new Date() }, update: { status: 'ACTIVE', activatedAt: new Date() } });
+  const makeProduct = (name: string, priceMinor: number) => prisma.product.create({ data: { workspaceId, name, description: `Sobre ${name}.`, type: 'DIGITAL', status: 'ACTIVE', currency: 'CLP', variants: { create: { name: 'Única', priceMinor, isDefault: true } }, assets: { create: { workspaceId, kind: 'LINK', format: 'LINK', name: 'Acceso', target: 'https://example.test/app' } } } });
+  const devotional = await makeProduct('5 minutos con Dios', 9990);
+  const recipes = await makeProduct('Recetario vegano', 4990);
+  const definition = await prisma.agentDefinition.findFirstOrThrow({ where: { workspaceId, key: AgentKind.SALES }, include: { versions: { orderBy: { version: 'desc' }, take: 1 } } });
+  await prisma.agentVersion.update({ where: { id: definition.versions[0].id }, data: { status: 'PUBLISHED' } });
+  const page = `page-${stamp}`;
+  const account = await prisma.channelAccount.create({ data: { workspaceId, channel: 'MESSENGER', connectionMethod: 'OAUTH', externalAccountId: page, displayName: 'Página', accessTokenEncrypted: encryptSecret('token'), status: 'CONNECTED', connectedAt: new Date() } });
+
+  let sequence = 0;
+  async function messenger(psid: string, text: string, extra: object = {}) {
+    sequence += 1;
+    const before = sent.length;
+    await ingestMessengerWebhook({ object: 'page', entry: [{ id: page, messaging: [{ sender: { id: psid }, timestamp: stamp + sequence, message: { mid: `m${sequence}`, text, ...extra } }] }] });
+    for (const event of await prisma.channelEvent.findMany({ where: { workspaceId, status: 'PENDING' }, select: { id: true } })) await processChannelEvent(event.id);
+    const conversation = await prisma.conversation.findFirst({ where: { workspaceId, channelAccountId: account.id }, orderBy: { createdAt: 'desc' } });
+    const job = conversation && (await prisma.job.findFirst({ where: { workspaceId, type: 'RUN_AGENT', status: 'PENDING', dedupeKey: `agent:${conversation.id}` } }));
+    if (conversation && job) {
+      await prisma.job.updateMany({ where: { id: job.id, workspaceId }, data: { status: 'DONE', dedupeKey: null } });
+      await runAgent({ workspaceId, conversationId: conversation.id });
+    }
+    return { conversation, scheduled: Boolean(job), reply: sent.length > before ? sent[sent.length - 1] : null };
+  }
+  const save = (body: object) => asUser(session, () => saveSettings(new Request('http://localhost/x', { method: 'POST', body: JSON.stringify({ channelAccountId: account.id, ...body }) })));
+
+  const off = await messenger('A', 'hola');
+  check('Apagado por defecto: conectar la Página no la pone a responder', !off.scheduled && off.reply === null, off);
+  const noNumber = await save({ enabled: true, productId: null, closeOn: 'WHATSAPP' });
+  check('No deja cerrar por WhatsApp sin un número real', noNumber.status === 400, noNumber.status);
+
+  const makeChannel = (phone: string, key: string) => prisma.whatsAppChannel.create({ data: { workspaceId, wabaId: `w-${key}-${stamp}`, phoneNumberId: `${key}${stamp}`, displayPhoneNumber: phone, status: WhatsAppChannelStatus.CONNECTED, accessTokenEncrypted: encryptSecret('token'), lastHealthCheckAt: new Date(), webhookSubscribedAt: new Date() } });
+  await makeChannel('+1 555-159-4041', '1');
+  check('El número de prueba de Meta no cuenta como real', (await save({ enabled: true, productId: null, closeOn: 'WHATSAPP' })).status === 400);
+  const channel = await makeChannel('+56 9 1234 5678', '2');
+  check('Con número real se activa', (await save({ enabled: true, productId: null, closeOn: 'WHATSAPP' })).status === 200);
+  check('Rechaza un producto que no es del negocio', (await save({ enabled: true, productId: 'ajeno', closeOn: 'WHATSAPP' })).status === 400);
+  const loaded = (await (await asUser(session, () => getSettings(new Request(`http://localhost/x?channelAccountId=${account.id}`)))).json()) as { data: { enabled: boolean }; products: { whatsappUrl: string }[] };
+  check('La configuración queda guardada y ofrece el enlace por producto', loaded.data.enabled && loaded.products.length === 2 && loaded.products[0].whatsappUrl.startsWith('https://wa.me/56912345678?text='), loaded);
+
+  const price = await messenger('B', 'Hola, ¿cuánto cuesta 5 minutos con Dios?');
+  check('Detecta el producto y responde el precio por Messenger', price.conversation?.productId === devotional.id && /\$9\.990/.test(price.reply ?? '') && /WhatsApp/.test(price.reply ?? ''), price);
+  const yes = await messenger('B', 'Sí');
+  const link = yes.reply?.match(/https:\/\/wa\.me\/\S+/)?.[0] ?? '';
+  const prefilled = link ? new URL(link).searchParams.get('text')! : '';
+  check('Al confirmar envía el enlace de WhatsApp con el producto escrito', link.startsWith('https://wa.me/56912345678') && prefilled.startsWith('Quiero comprar 5 minutos con Dios. Ref: '), yes);
+  check('En Messenger no se crea ningún pedido', (await prisma.customerOrder.count({ where: { workspaceId } })) === 0);
+
+  const replies = sent.length;
+  const echo = await messenger(page, 'respuesta propia');
+  const echoFlag = await messenger('B', 'respuesta propia', { is_echo: true });
+  await ingestMessengerWebhook({ object: 'page', entry: [{ id: page, messaging: [{ sender: { id: 'B' } }] }] });
+  check('No se responde a sí mismo ni a avisos de lectura', !echo.scheduled && !echoFlag.scheduled && sent.length === replies && (await prisma.channelEvent.count({ where: { workspaceId, status: 'PENDING' } })) === 0);
+
+  const payload = { object: 'whatsapp_business_account', entry: [{ id: channel.wabaId, changes: [{ field: 'messages', value: { messaging_product: 'whatsapp', metadata: { display_phone_number: '56912345678', phone_number_id: channel.phoneNumberId }, contacts: [{ wa_id: '56987654321', profile: { name: 'Ana' } }], messages: [{ from: '56987654321', id: `wamid.${stamp}`, timestamp: String(Math.floor(stamp / 1000)), type: 'text', text: { body: prefilled } }] } }] }] };
+  const ingested = await ingestWebhookEvent(JSON.stringify(payload), payload as never);
+  if (ingested.events > 0) await processWebhookEvent(ingested.eventId);
+  const whatsapp = await prisma.conversation.findFirst({ where: { workspaceId, channelId: channel.id } });
+  check('WhatsApp reconoce el producto por la referencia', whatsapp?.productId === devotional.id, whatsapp);
+  const closing = whatsapp ? await runAgent({ workspaceId, conversationId: whatsapp.id }) : null;
+  check('Y envía de inmediato el enlace de pago', closing?.toolCalls?.[0]?.name === 'createCheckoutLink' && closing.toolCalls[0].ok && /https?:\/\//.test(closing.reply ?? ''), closing);
+
+  await save({ enabled: true, productId: null, closeOn: 'CHECKOUT' });
+  await messenger('C', 'me interesa el recetario vegano');
+  const pay = await messenger('C', 'lo quiero');
+  check('Con "enlace de pago" cierra en el mismo Messenger', pay.conversation?.productId === recipes.id && /https?:\/\//.test(pay.reply ?? '') && !/wa\.me/.test(pay.reply ?? ''), pay);
+
+  const list = [devotional, recipes];
+  check('Cambia de producto solo si nombra otro completo', pickProduct(list, 'mejor el recetario vegano', devotional.id, null) === recipes.id && pickProduct(list, 'y el recetario?', devotional.id, null) === devotional.id && pickProduct(list, 'hola', null, null) === null);
+} finally {
+  await crossTenantPrisma.platformAuditLog.deleteMany({ where: { OR: [{ targetWorkspaceId: workspaceId }, { actorUserId: created.user.id }] } });
+  await crossTenantPrisma.workspace.deleteMany({ where: { id: workspaceId } });
+  await crossTenantPrisma.user.deleteMany({ where: { id: created.user.id } });
+}
+console.log(`\n== Resultado: ${total - failures}/${total} pruebas OK ==`);
+await prisma.$disconnect();
+if (failures > 0) process.exit(1);
