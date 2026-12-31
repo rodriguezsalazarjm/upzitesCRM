@@ -19,6 +19,8 @@ import { encryptSecret } from '../src/lib/crypto';
 import { ingestMessengerWebhook } from '../src/lib/messenger/inbound';
 import { crossTenantPrisma, prisma } from '../src/lib/prisma';
 import { createCustomerWorkspace } from '../src/lib/subscription';
+import { createHmac } from 'node:crypto';
+import { POST as instagramWebhook } from '../src/app/api/webhooks/instagram/route';
 import { getOnboardingState } from '../src/lib/onboarding/steps';
 import { listChannels } from '../src/lib/whatsapp/channel-manager';
 import { ingestWebhookEvent, processWebhookEvent } from '../src/lib/whatsapp/inbound';
@@ -29,7 +31,7 @@ process.env.OPENAI_API_KEY = '';
 process.env.PLATFORM_EMAIL_FROM = '';
 const sent: string[] = [];
 globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
-  if (!String(url).startsWith('https://graph.facebook.com/')) throw new Error('Red bloqueada en la prueba.');
+  if (!/^https:\/\/graph\.(facebook|instagram)\.com\//.test(String(url))) throw new Error('Red bloqueada en la prueba.');
   sent.push((JSON.parse(String(init?.body)) as { message: { text: string } }).message.text);
   return Response.json({ message_id: `mid-${sent.length}` });
 }) as typeof fetch;
@@ -171,6 +173,32 @@ try {
   const waMenu = await whatsappSays('Hola, quiero información');
   const waPick = await whatsappSays('entre nosotros');
   check('En WhatsApp también ofrece la lista y cambia de producto', /1\. /.test(waMenu.reply ?? '') && waPick.productId === couples.id && /Te cuento de Entre Nosotros/.test(waPick.reply ?? ''), { waMenu, waPick });
+  // Instagram Login firma sus avisos con la clave de la app de Instagram, no con la de Meta.
+  process.env.META_APP_SECRET = 'clave-meta';
+  process.env.META_INSTAGRAM_APP_SECRET = 'clave-instagram';
+  const igId = `ig-${stamp}`;
+  const igAccount = await prisma.channelAccount.create({ data: { workspaceId, channel: 'INSTAGRAM', connectionMethod: 'OAUTH', externalAccountId: igId, displayName: 'ig', accessTokenEncrypted: encryptSecret('token'), accessTokenExpiresAt: new Date(Date.now() + 30 * 86_400_000), status: 'CONNECTED', connectedAt: new Date(), metadata: { agent: { enabled: true, productId: null, closeOn: 'CHECKOUT' } } } });
+  const igPost = async (secret: string | null, sender: string, timestamp = Date.now()) => {
+    const body = JSON.stringify({ object: 'instagram', entry: [{ id: igId, time: timestamp, messaging: [{ sender: { id: sender }, recipient: { id: igId }, timestamp, message: { mid: `${sender}-mid`, text: 'Hola, quiero información' } }] }] });
+    const headers = new Headers(secret ? { 'x-hub-signature-256': `sha256=${createHmac('sha256', secret).update(body).digest('hex')}` } : {});
+    const status = (await instagramWebhook(new Request('http://localhost/api/webhooks/instagram', { method: 'POST', body, headers }))).status;
+    for (const event of await prisma.channelEvent.findMany({ where: { workspaceId, status: 'PENDING' }, select: { id: true } })) await processChannelEvent(event.id);
+    const conversation = await prisma.conversation.findFirst({ where: { workspaceId, channelAccountId: igAccount.id, contact: { channelIdentities: { some: { externalUserId: sender } } } } });
+    const scheduled = Boolean(conversation && (await prisma.job.findFirst({ where: { workspaceId, type: 'RUN_AGENT', status: 'PENDING', dedupeKey: `agent:${conversation.id}` } })));
+    return { status, conversation, scheduled };
+  };
+  const forged = await igPost('otra', 'X');
+  const unsigned = await igPost(null, 'X');
+  check('Instagram: rechaza avisos sin firma válida', forged.status === 401 && unsigned.status === 401 && !forged.conversation && !unsigned.conversation, { forged, unsigned });
+  const igSigned = await igPost('clave-instagram', 'IG1');
+  const before = sent.length;
+  if (igSigned.conversation) await runAgent({ workspaceId, conversationId: igSigned.conversation.id });
+  check('Instagram: con la clave de Instagram el mensaje entra y se responde', igSigned.status === 200 && igSigned.scheduled && sent.length === before + 1, { igSigned, sent: sent.slice(before) });
+  check('Instagram: también acepta la clave de Meta', (await igPost('clave-meta', 'IG2')).scheduled);
+  const late = await igPost('clave-instagram', 'IG3', Date.now() - 3 * 3_600_000);
+  const remaining = (late.conversation?.customerServiceWindowEndsAt?.getTime() ?? 0) - Date.now();
+  check('Instagram: un mensaje atrasado entra al Inbox pero no se contesta solo', late.status === 200 && Boolean(late.conversation) && !late.scheduled && remaining > 0 && remaining < 21.1 * 3_600_000, { late, remaining });
+
   // Puesta en marcha de quien solo vende en otra web, despues de usar el simulador.
   await prisma.workspaceProfile.upsert({ where: { workspaceId }, create: { workspaceId, businessType: 'ECOMMERCE', commerceSubtype: 'INFOPRODUCT' }, update: { businessType: 'ECOMMERCE', commerceSubtype: 'INFOPRODUCT' } });
   const stepsDone = async () => Object.fromEntries((await getOnboardingState(workspaceId)).steps.map((step) => [step.key, step.done]));

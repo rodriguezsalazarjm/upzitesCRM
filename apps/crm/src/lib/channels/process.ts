@@ -18,6 +18,18 @@ import { resolveContactForChannelIdentity } from './identity';
 const MESSAGING_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 /**
+ * Meta reintenta durante horas un aviso que no pudo entregar. Pasado este
+ * tiempo el mensaje entra al Inbox, pero lo contesta una persona.
+ */
+const AUTO_REPLY_MAX_AGE_MS = 15 * 60 * 1000;
+
+/** Cuando escribio el cliente segun el proveedor (ms); sin dato, ahora. */
+export function sentAtOf(rawMetadata: unknown, now = Date.now()) {
+  const value = Number((rawMetadata as { timestamp?: unknown } | null)?.timestamp);
+  return Number.isFinite(value) && value > 1e12 ? Math.min(value, now) : now;
+}
+
+/**
  * Paso 2, comun a Instagram/Messenger/TikTok: toma el ChannelEvent ya
  * normalizado y le da efecto en el CRM — resuelve/crea Contact y
  * Conversation, escribe el Message (si es un DM) o una Activity (si es un
@@ -39,6 +51,7 @@ export async function processChannelEvent(eventId: string) {
   try {
     const content = (event.content as Record<string, unknown>) ?? {};
     const text = typeof content.text === 'string' ? content.text : null;
+    const sentAt = sentAtOf(event.rawMetadata);
     const displayName = typeof content.displayName === 'string' ? content.displayName : null;
 
     const contact = await resolveContactForChannelIdentity({
@@ -89,7 +102,7 @@ export async function processChannelEvent(eventId: string) {
           lastInboundAt: new Date(),
           lastMessageAt: new Date(),
           unreadCount: { increment: 1 },
-          customerServiceWindowEndsAt: new Date(Date.now() + MESSAGING_WINDOW_MS),
+          customerServiceWindowEndsAt: new Date(sentAt + MESSAGING_WINDOW_MS),
         },
       });
       // Punto 7: respondio por Instagram/Messenger: sus seguimientos se detienen.
@@ -138,7 +151,7 @@ export async function processChannelEvent(eventId: string) {
     // Atencion automatica de la cuenta: si ninguna automatizacion tomo el
     // mensaje, responde el agente sobre el producto que interesa al cliente.
     const agent = readChannelAgent(event.channelAccount?.metadata);
-    if (agent.enabled && flows?.started === 0 && event.type === 'DM_RECEIVED' && text) {
+    if (agent.enabled && flows?.started === 0 && event.type === 'DM_RECEIVED' && text && Date.now() - sentAt <= AUTO_REPLY_MAX_AGE_MS) {
       const flowInProgress = await prisma.automationFlowRun.count({ where: { workspaceId: event.workspaceId, conversationId: conversation.id, status: { in: ['RUNNING', 'WAITING'] } } });
       if (flowInProgress === 0) {
         const products = await prisma.product.findMany({ where: { workspaceId: event.workspaceId, status: 'ACTIVE' }, select: CHOOSABLE_PRODUCT });

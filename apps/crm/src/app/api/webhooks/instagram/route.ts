@@ -6,7 +6,8 @@ import { enforce } from '@/lib/ops/rate-limit';
 
 /**
  * Webhook publico de Instagram (Graph API). Mismo protocolo que WhatsApp
- * (X-Hub-Signature-256 firmado con el App Secret de la MISMA app de Meta),
+ * (X-Hub-Signature-256), firmado con la clave de la app de INSTAGRAM cuando la
+ * cuenta se conecta con Instagram Login, o con la de la app de Meta,
  * pero un token de verificacion propio: cada suscripcion de webhook dentro de
  * la app puede usar un token distinto.
  */
@@ -26,7 +27,10 @@ export async function POST(request: Request) {
   if (limited) return limited;
 
   const rawBody = await request.text();
-  const verification = verifyMetaSignature({ rawBody, signatureHeader: request.headers.get('x-hub-signature-256') });
+  const signatureHeader = request.headers.get('x-hub-signature-256');
+  const instagramSecret = process.env.META_INSTAGRAM_APP_SECRET?.trim();
+  const own = instagramSecret ? verifyMetaSignature({ rawBody, signatureHeader, appSecret: instagramSecret }) : null;
+  const verification = own?.valid ? own : verifyMetaSignature({ rawBody, signatureHeader });
   if (!verification.valid) {
     console.warn('instagram_webhook_invalid_signature', { reason: verification.reason });
     return NextResponse.json({ message: 'Firma invalida' }, { status: 401 });
