@@ -1,3 +1,4 @@
+import { isPurchaseConfirmation } from './purchase-intent';
 import { z } from 'zod';
 import { formatMinor, priceView } from '../commerce/money';
 import {
@@ -903,7 +904,7 @@ AGENT_TOOLS.push(
     if (!ctx.conversationId || !await prisma.conversation.findFirst({ where: { id: ctx.conversationId, workspaceId: ctx.workspaceId, contactId: ctx.contactId! } })) return { ok: false, error: 'Conversación inválida.' };
     const recent = await prisma.message.findMany({ where: { workspaceId: ctx.workspaceId, conversationId: ctx.conversationId }, orderBy: { createdAt: 'desc' }, take: 12 });
     const inbound = recent.find(m => m.direction === 'INBOUND');
-    if (!inbound || !/^(sí|si|confirmo|confirmar|quiero comprar|comprar)(\b|\s)/i.test((inbound.text ?? '').trim())) return { ok: false, error: 'Se requiere confirmación explícita de intención de compra.' };
+    if (!inbound || !isPurchaseConfirmation(inbound.text ?? '')) return { ok: false, error: 'Se requiere confirmación explícita de intención de compra.' };
     const existing = await prisma.customerOrder.findFirst({ where: { workspaceId: ctx.workspaceId, conversationId: ctx.conversationId, status: { in: ['DRAFT', 'PENDING_PAYMENT'] }, lines: { some: { variantId: variant.id } } }, orderBy: { createdAt: 'desc' } });
     if (existing) {
       const publicUrl = publicCheckoutUrl(existing.id);

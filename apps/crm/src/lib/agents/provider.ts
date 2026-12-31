@@ -31,6 +31,8 @@ export type ModelResponse = {
   outputTokens: number;
   /** Identificador del proveedor, si lo entrega. Es auxiliar, no fuente de verdad. */
   externalId?: string;
+  /** Texto copiado de lo que cargo el negocio: no pasa por el filtro de datos inventados. */
+  verbatim?: boolean;
 };
 
 export type CompleteInput = {

@@ -16,10 +16,10 @@ import { buildInstructions, looksLikeHallucination, needsImmediateEscalation } f
 import {
   estimateCostClp,
   ModelProviderError,
-  OpenAIProvider,
   type ModelMessage,
   type ModelProvider,
 } from './provider';
+import { defaultAgentProvider } from './rules-provider';
 import { toolByName, toolSpecsFor, type ToolContext } from './tools';
 import { refreshConversationSummary } from './summary';
 import { isMediaKind, mediaLabel } from '../media/policy';
@@ -262,7 +262,7 @@ export async function runAgent(input: RunAgentInput): Promise<RunAgentResult> {
   }
 
   const startedAt = Date.now();
-  const provider = input.provider ?? (isLocalDemo() ? new LocalKnowledgeProvider() : new OpenAIProvider());
+  const provider = input.provider ?? (isLocalDemo() ? new LocalKnowledgeProvider() : defaultAgentProvider());
 
   const run = await prisma.agentRun.create({
     data: {
@@ -419,6 +419,7 @@ async function executeLoop(input: LoopInput): Promise<RunAgentResult> {
   let outputTokens = 0;
   let escalated = false;
   let reply: string | null = null;
+  let verbatim = false;
   let steps = 0;
 
   while (steps < version.maxSteps) {
@@ -437,6 +438,7 @@ async function executeLoop(input: LoopInput): Promise<RunAgentResult> {
 
     if (response.toolCalls.length === 0) {
       reply = response.text;
+      verbatim = response.verbatim === true;
       break;
     }
 
@@ -501,7 +503,7 @@ async function executeLoop(input: LoopInput): Promise<RunAgentResult> {
   const abortedBySteps = steps >= version.maxSteps && reply === null && !escalated;
 
   // Segunda red: si la respuesta suena a dato inventado, no se envia.
-  if (reply && looksLikeHallucination(reply)) {
+  if (reply && !verbatim && looksLikeHallucination(reply)) {
     await recordAudit({
       workspaceId: run.workspaceId,
       action: 'agent.reply_blocked_hallucination',

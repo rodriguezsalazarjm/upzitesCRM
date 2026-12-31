@@ -195,7 +195,7 @@ export function MercadoPagoIntegrationCard() {
         </div>
       </CardHeader>
       <CardContent className="space-y-3 text-xs text-slate-500">
-        <p>Cobra los productos y servicios propios de este workspace. No afecta la suscripción del CRM.</p>
+        <p>Cobra tus productos con tarjeta, débito o saldo. El pago llega a tu cuenta de Mercado Pago.</p>
 
         {busy === 'load' && !status ? (
           <p className="flex items-center gap-2">
@@ -206,7 +206,7 @@ export function MercadoPagoIntegrationCard() {
             <p>
               Conexión:{' '}
               <span className="font-semibold text-slate-700">
-                {connection?.connectionMethod === 'OAUTH' ? 'Mercado Pago Connect (OAuth)' : 'Manual'}
+                {connection?.connectionMethod === 'OAUTH' ? 'Con un clic' : 'Manual'}
               </span>
             </p>
             <p>

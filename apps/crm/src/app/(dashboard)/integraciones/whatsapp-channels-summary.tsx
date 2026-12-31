@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { ChevronRight } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { CHANNEL_STATUS_LABEL } from '@/lib/whatsapp/channel-settings';
 import { listChannels } from '@/lib/whatsapp/channel-manager';
@@ -29,9 +30,13 @@ export async function WhatsAppChannelsSummary({ workspaceId }: { workspaceId: st
             ? 'Sin números conectados.'
             : `${connected} de ${channels.length} ${channels.length === 1 ? 'número conectado' : 'números conectados'}${attention ? ` · ${attention} con error` : ''}.`}
         </p>
-        <Link href="/canales/whatsapp" className="inline-flex items-center gap-1 text-xs font-semibold text-carbon hover:underline">
-          Administrar números <ChevronRight className="h-3.5 w-3.5" />
-        </Link>
+        {channels.length === 0 ? (
+          <Button size="sm" asChild><Link href="/canales/whatsapp">Conectar WhatsApp</Link></Button>
+        ) : (
+          <Link href="/canales/whatsapp" className="inline-flex items-center gap-1 text-xs font-semibold text-carbon hover:underline">
+            Administrar números <ChevronRight className="h-3.5 w-3.5" />
+          </Link>
+        )}
       </CardContent>
     </Card>
   );

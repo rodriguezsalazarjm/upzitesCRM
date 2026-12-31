@@ -53,7 +53,7 @@ function date(value: string | null) {
 export function MetaChannelCard(props: {
   channel: 'INSTAGRAM' | 'MESSENGER' | 'TIKTOK';
   label: string;
-  accountNoun: string;
+  description: string;
 }) {
   const base = props.channel.toLowerCase();
   const [status, setStatus] = useState<StatusResponse | null>(null);
@@ -116,16 +116,14 @@ export function MetaChannelCard(props: {
       <CardHeader className="pb-3">
         <div className="flex items-center justify-between gap-3">
           <CardTitle>{props.label}</CardTitle>
+          {!account && status && !status.configured && <Badge variant="outline">Próximamente</Badge>}
           {account && <Badge variant={STATUS_VARIANT[account.status]}>{STATUS_LABEL[account.status]}</Badge>}
         </div>
       </CardHeader>
       <CardContent className="space-y-3">
         {busy === 'load' && <p className="text-xs text-slate-500">Consultando estado…</p>}
-        {status && !status.configured && (
-          <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
-            Falta configuración del servidor para {props.label} (variables de entorno de la app de {props.channel === "TIKTOK" ? "TikTok" : "Meta"}).
-          </p>
-        )}
+        {!account && <p className="text-sm text-ash">{props.description}</p>}
+        {status && !status.configured && !account && <p className="text-xs text-ash">Todavía no está disponible. Te avisaremos aquí cuando puedas conectarlo.</p>}
         {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700">{error}</p>}
         {notice && <p className="rounded-lg bg-emerald-50 px-3 py-2 text-xs text-emerald-700">{notice}</p>}
 
@@ -133,10 +131,10 @@ export function MetaChannelCard(props: {
           <div className="space-y-2">
             <p className="text-sm font-semibold text-slate-900">{account.displayName ?? account.externalAccountId}</p>
             <p className="text-xs text-slate-500">
-              {props.accountNoun} conectado{date(account.connectedAt) ? ` el ${date(account.connectedAt)}` : ''} · última verificación: {date(account.lastVerifiedAt) ?? 'pendiente'}
+              Conexión{date(account.connectedAt) ? ` del ${date(account.connectedAt)}` : ''} · última verificación: {date(account.lastVerifiedAt) ?? 'pendiente'}
             </p>
             {account.status !== 'CONNECTED' && account.lastError && (
-              <p className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700">Último error de Meta: {account.lastError}</p>
+              <p className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700">La conexión dejó de funcionar. Reconéctala con el botón ({account.lastError}).</p>
             )}
             {account.missingScopes && account.missingScopes.length > 0 && (
               <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
@@ -158,7 +156,7 @@ export function MetaChannelCard(props: {
                   disabled={busy !== null}
                   onClick={async () => {
                     if (await action(`/api/integrations/${base}/verify`, { channelAccountId: account.id }, 'verify')) {
-                      setNotice('Conexión verificada contra Meta.');
+                      setNotice('La conexión funciona.');
                     }
                   }}
                 >
@@ -187,9 +185,9 @@ export function MetaChannelCard(props: {
             )}
           </div>
         ) : (
-          status?.canManage && (
-            <Button size="sm" disabled={!status.configured} asChild={status.configured}>
-              {status.configured ? <a href={`/api/integrations/${base}/oauth/connect`}>Conectar {props.label}</a> : <span>Conectar {props.label}</span>}
+          status?.canManage && status.configured && (
+            <Button size="sm" asChild>
+              <a href={`/api/integrations/${base}/oauth/connect`}>Conectar {props.label}</a>
             </Button>
           )
         )}
