@@ -19,6 +19,8 @@ import { encryptSecret } from '../src/lib/crypto';
 import { ingestMessengerWebhook } from '../src/lib/messenger/inbound';
 import { crossTenantPrisma, prisma } from '../src/lib/prisma';
 import { createCustomerWorkspace } from '../src/lib/subscription';
+import { getOnboardingState } from '../src/lib/onboarding/steps';
+import { listChannels } from '../src/lib/whatsapp/channel-manager';
 import { ingestWebhookEvent, processWebhookEvent } from '../src/lib/whatsapp/inbound';
 import { GET as getSettings, POST as saveSettings } from '../src/app/api/integrations/channel-agent/route';
 import { asUser } from './fixtures/request-context';
@@ -169,6 +171,16 @@ try {
   const waMenu = await whatsappSays('Hola, quiero información');
   const waPick = await whatsappSays('entre nosotros');
   check('En WhatsApp también ofrece la lista y cambia de producto', /1\. /.test(waMenu.reply ?? '') && waPick.productId === couples.id && /Te cuento de Entre Nosotros/.test(waPick.reply ?? ''), { waMenu, waPick });
+  // Puesta en marcha de quien solo vende en otra web, despues de usar el simulador.
+  await prisma.workspaceProfile.upsert({ where: { workspaceId }, create: { workspaceId, businessType: 'ECOMMERCE', commerceSubtype: 'INFOPRODUCT' }, update: { businessType: 'ECOMMERCE', commerceSubtype: 'INFOPRODUCT' } });
+  const stepsDone = async () => Object.fromEntries((await getOnboardingState(workspaceId)).steps.map((step) => [step.key, step.done]));
+  const mixed = await stepsDone();
+  check('Si algo se cobra en Flow, sigue pidiendo pagos y correo', !mixed.pagos && !mixed.email, mixed);
+  await prisma.product.updateMany({ where: { workspaceId, id: { not: kitchen.id } }, data: { status: 'DRAFT' } });
+  await prisma.whatsAppChannel.create({ data: { workspaceId, wabaId: 'simulador', phoneNumberId: `simulador:${workspaceId}`, displayPhoneNumber: 'simulador', status: WhatsAppChannelStatus.DISCONNECTED } });
+  const outsideOnly = await stepsDone();
+  check('Si todo se vende en otra web no pide entrega, pagos ni correo', outsideOnly.catalogo && outsideOnly.pagos && outsideOnly.email, outsideOnly);
+  check('El simulador no tapa el WhatsApp real ni aparece como número', outsideOnly.whatsapp && !(await listChannels(workspaceId)).some((item) => item.displayPhoneNumber === 'simulador'), outsideOnly);
 } finally {
   await crossTenantPrisma.platformAuditLog.deleteMany({ where: { OR: [{ targetWorkspaceId: workspaceId }, { actorUserId: created.user.id }] } });
   await crossTenantPrisma.workspace.deleteMany({ where: { id: workspaceId } });

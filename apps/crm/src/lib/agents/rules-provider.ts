@@ -69,6 +69,9 @@ const usage = { inputTokens: 0, outputTokens: 0 };
 const say = (text: string): ModelResponse => ({ text, toolCalls: [], verbatim: true, ...usage });
 const call = (name: string, args: Record<string, unknown> = {}): ModelResponse => ({ text: null, toolCalls: [{ id: `rules-${name}`, name, arguments: args }], ...usage });
 
+/** Lo que dice quien llega sin pedir algo puntual. */
+const GENERIC_TERMS = terms('buenos dias tardes noches hola informacion interesa interesado anuncio publicacion instagram facebook pagina link precio precios valor comprar venden ofrecen ayuda detalles todos catalogo prueba gratis');
+
 /** Encabezado de la lista de productos: por el se reconoce que el cliente esta eligiendo. */
 export const CATALOG_QUESTION = '¿Cuál te interesa? Responde con el número o el nombre:';
 
@@ -167,8 +170,9 @@ export class RulesProvider implements ModelProvider {
     const introduced = replies.length > 0 && !(named && !replies.some((reply) => reply.includes(`Te cuento de ${productName}.`)));
     const opening = /^(hola|buenas|buenos dias|buen dia|info|informacion|me interesa|quiero (mas )?info)/.test(text) || /\b(mas informacion|me interesa|quiero saber)\b/.test(text);
     if (productName && prices.length && ((opening && !introduced) || switched)) return present();
-    // Varios productos y ninguno elegido: se ofrece la lista una vez.
-    if (!productName && catalog.length > 1 && !previous.startsWith(CATALOG_QUESTION)) return showCatalog();
+    // Varios productos y ninguno elegido: se ofrece la lista una vez. Quien pide
+    // algo puntual que nadie cargo ("necesito un logo") va con una persona.
+    if (!productName && catalog.length > 1 && asked.every((term) => WEAK_TERMS.has(term) || GENERIC_TERMS.has(term)) && !previous.startsWith(CATALOG_QUESTION)) return showCatalog();
     return handoff('El vendedor automático no tiene una respuesta cargada para este mensaje.');
   }
 }

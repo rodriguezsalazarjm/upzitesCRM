@@ -1,3 +1,4 @@
+import { REAL_CHANNEL } from '../whatsapp/simulator';
 import {
   ActivationStatus,
   AgentVersionStatus,
@@ -118,6 +119,12 @@ type StepDefinition = {
   check: (context: Context) => Promise<CheckResult>;
 };
 
+/** Todo lo publicado se compra (y se entrega) en otra web. */
+async function sellsOnlyOutside(workspaceId: string) {
+  const published = await prisma.product.findMany({ where: { workspaceId, status: 'ACTIVE' }, select: { metadata: true } });
+  return published.length > 0 && published.every((product) => readExternalCheckoutUrl(product.metadata));
+}
+
 const definitions: StepDefinition[] = [
   {
     key: 'negocio',
@@ -214,7 +221,7 @@ const definitions: StepDefinition[] = [
       // todas las comprobaciones: un numero a medio conectar es informacion
       // util, y decir "conecta un numero" a quien ya lo hizo lo deja perdido.
       const channel = await prisma.whatsAppChannel.findFirst({
-        where: { workspaceId },
+        where: { workspaceId, ...REAL_CHANNEL },
         orderBy: { createdAt: 'desc' },
         select: {
           id: true,
@@ -344,7 +351,8 @@ const definitions: StepDefinition[] = [
               OR: [{ inventory: null }, { inventory: { gt: 0 } }],
             },
           },
-          ...(productType === 'DIGITAL' ? { assets: { some: {} } } : {}),
+          // La entrega la hace Flow, o la web externa donde se compra.
+          ...(productType === 'DIGITAL' ? { OR: [{ assets: { some: {} } }, { metadata: { path: ['externalCheckoutUrl'], string_starts_with: 'https://' } }] } : {}),
         },
       });
       if (products > 0) return { done: true, evidence: 'VERIFICADO' };
@@ -407,8 +415,7 @@ const definitions: StepDefinition[] = [
       if (shopify) return { done: true, evidence: 'VERIFICADO' };
 
       // Todo lo publicado se compra en otra web: Flow no tiene nada que cobrar.
-      const published = await prisma.product.findMany({ where: { workspaceId, status: 'ACTIVE' }, select: { metadata: true } });
-      if (published.length > 0 && published.every((product) => readExternalCheckoutUrl(product.metadata))) return { done: true, evidence: 'VERIFICADO' };
+      if (await sellsOnlyOutside(workspaceId)) return { done: true, evidence: 'VERIFICADO' };
 
       return {
         done: false,
@@ -436,6 +443,9 @@ const definitions: StepDefinition[] = [
       if (domain?.status === EmailDomainStatus.VERIFIED) {
         return { done: true, evidence: 'VERIFICADO' };
       }
+
+      // Si todo se compra y se entrega en otra web, el acceso lo envia esa web.
+      if (await sellsOnlyOutside(workspaceId)) return { done: true, evidence: 'VERIFICADO' };
 
       return {
         done: false,

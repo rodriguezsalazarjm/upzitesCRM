@@ -50,6 +50,13 @@ test('una palabra de relleno no basta para responder otra cosa', async () => {
   for (const text of ['sirve para bajar de peso?', 'necesito pesas?']) assert.equal((await say(text)).toolCalls[0]?.name, 'assign_to_human', text);
 });
 
+test('sin producto elegido: ofrece la lista, salvo que pidan algo puntual', async () => {
+  const custom = '\n[AVAILABLE PRODUCTS]\n1. Guía — $9.990\n2. Juego — $12.990\n\n[FIN]\n';
+  const say = (content: string) => new RulesProvider().complete({ model: 'x', instructions: custom, tools, messages: [{ role: 'user', content }] });
+  for (const text of ['hola', 'Hola, buenas tardes', 'quiero más información', '¿qué precio tiene?', 'vi su anuncio', 'info']) assert.match((await say(text)).text ?? '', /1\. Guía[\s\S]+2\. Juego/, text);
+  for (const text of ['Hola, necesito un logo para mi empresa', '¿hacen tiendas online?', 'quiero una página web para mi negocio']) assert.equal((await say(text)).toolCalls[0]?.name, 'assign_to_human', text);
+});
+
 test('saluda una vez presentando el producto', async () => {
   assert.match((await ask('Hola, me interesa')).text!, /Guía de oración de 30 días\.[\s\S]+\$9\.990[\s\S]+enlace de pago/);
   assert.equal((await ask('hola', [{ role: 'assistant', content: 'x' }])).toolCalls[0].name, 'assign_to_human');

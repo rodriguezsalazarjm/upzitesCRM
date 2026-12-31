@@ -1,3 +1,4 @@
+import { REAL_CHANNEL } from './simulator';
 import { createHash } from 'node:crypto';
 import {
   AgentVersionStatus,
@@ -135,7 +136,7 @@ async function channelStats(workspaceId: string, channelIds: string[], now: Date
 }
 
 export async function listChannels(workspaceId: string, now = new Date()) {
-  const rows = await prisma.whatsAppChannel.findMany({ where: { workspaceId }, orderBy: { createdAt: 'asc' }, select: listSelect });
+  const rows = await prisma.whatsAppChannel.findMany({ where: { workspaceId, ...REAL_CHANNEL }, orderBy: { createdAt: 'asc' }, select: listSelect });
   const stats = await channelStats(workspaceId, rows.map((row) => row.id), now);
   return rows.map((row) => present(row, stats.get(row.id) ?? { received7d: 0, failed7d: 0 }, now));
 }

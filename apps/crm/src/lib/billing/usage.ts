@@ -1,3 +1,4 @@
+import { REAL_CHANNEL } from '../whatsapp/simulator';
 import { prisma } from '../prisma';
 import { countActiveMembers } from '../membership';
 import type { Db } from '../domain/audit';
@@ -189,7 +190,7 @@ export async function usedFor(
         // ocupa un cupo en cada uno, y un suspendido no ocupa ninguno.
         return countActiveMembers(workspaceId, db);
       case 'whatsapp_numbers':
-        return db.whatsAppChannel.count({ where: { workspaceId } });
+        return db.whatsAppChannel.count({ where: { workspaceId, ...REAL_CHANNEL } });
       default:
         return 0;
     }
