@@ -21,6 +21,7 @@ type Entry = { uses: number; why: string };
 const CROSS_TENANT_PRISMA: Record<string, Entry> = {
   // --- Workers: cola de jobs y barridos periodicos -------------------------
   'src/lib/jobs/queue.ts': { uses: 5, why: 'Cola global: reencolar jobs colgados y metricas de salud de todos los tenants.' },
+  'src/lib/jobs/runner.ts': { uses: 1, why: 'Cola global: cuando vence el proximo mensaje entrante por atender (solo la fecha).' },
   'src/lib/jobs/handlers.ts': {
     uses: 5,
     why: 'Barridos del worker: acciones programadas vencidas, silencio comercial, conteo de segmentos, sync Shopify, limpieza de jobs.',

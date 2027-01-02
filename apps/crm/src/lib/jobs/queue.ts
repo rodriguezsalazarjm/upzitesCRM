@@ -35,7 +35,8 @@ export type EnqueueInput = {
   /**
    * Debounce: si ya hay un trabajo PENDING con esta dedupeKey, en vez de
    * ignorarlo se corre su `runAt` hacia adelante. Sirve para agrupar mensajes
-   * seguidos del cliente en una sola ejecucion del agente.
+   * seguidos del cliente en una sola ejecucion del agente. Si el trabajo ya
+   * corrio (o esta corriendo), se crea uno nuevo: es otro hecho, no un duplicado.
    */
   extendIfPending?: boolean;
 };
@@ -63,15 +64,17 @@ export async function enqueue(input: EnqueueInput) {
   });
 
   if (existing) {
-    if (input.extendIfPending && existing.status === JobStatus.PENDING) {
-      const extended = await prisma.job.update({
-        where: { id: existing.id },
-        data: { runAt: data.runAt, payload: data.payload },
-        select: { id: true, status: true },
-      });
-      return extended;
-    }
-    return existing;
+    if (!input.extendIfPending) return existing;
+    const extended = await prisma.job.updateMany({
+      where: { id: existing.id, status: JobStatus.PENDING },
+      data: { runAt: data.runAt, payload: data.payload },
+    });
+    if (extended.count > 0) return existing;
+    // Ya lo tomaron: se libera su clave para encolar el siguiente.
+    await prisma.job.updateMany({
+      where: { id: existing.id, dedupeKey: data.dedupeKey, status: { not: JobStatus.PENDING } },
+      data: { dedupeKey: null },
+    });
   }
 
   try {
@@ -109,9 +112,10 @@ export type ClaimedJob = {
 export async function claimJobs(
   limit = 10,
   workerId = randomUUID(),
-  scope: { workspaceId?: string } = {},
+  scope: { workspaceId?: string; types?: JobType[] } = {},
 ): Promise<ClaimedJob[]> {
   const workspaceId = scope.workspaceId ?? null;
+  const types = scope.types ?? null;
   // Prisma guarda DateTime como timestamp UTC sin zona; now() es timestamptz.
   // La conversion explicita evita desplazar vencimientos por la zona del servidor.
   const rows = await prisma.$queryRaw<
@@ -121,6 +125,7 @@ export async function claimJobs(
       SELECT id FROM jobs
       WHERE status = 'PENDING' AND run_at <= (now() AT TIME ZONE 'UTC')
         AND (${workspaceId}::text IS NULL OR workspace_id = ${workspaceId})
+        AND (${types}::text[] IS NULL OR type::text = ANY(${types}::text[]))
       ORDER BY priority ASC, run_at ASC
       FOR UPDATE SKIP LOCKED
       LIMIT ${limit}

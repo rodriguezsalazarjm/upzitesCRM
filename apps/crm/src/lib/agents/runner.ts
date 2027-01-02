@@ -38,6 +38,8 @@ import { loadChannelContext } from '../whatsapp/channel-runtime';
 
 /** Cuanto se sostiene el lock de una conversacion. */
 const LOCK_MS = 60_000;
+
+export const CONVERSATION_BUSY = 'otra ejecucion tiene la conversacion';
 /** Mensajes recientes que se mandan como contexto, ademas del resumen. */
 const CONTEXT_MESSAGES = 12;
 
@@ -254,7 +256,24 @@ export async function runAgent(input: RunAgentInput): Promise<RunAgentResult> {
 
   const owner = randomUUID();
   if (!(await acquireLock(conversation.id, owner))) {
-    return { status: AgentRunStatus.ABORTED, skippedReason: 'otra ejecucion tiene la conversacion' };
+    return { status: AgentRunStatus.ABORTED, skippedReason: CONVERSATION_BUSY };
+  }
+
+  // Dos avisos casi juntos pueden dejar dos ejecuciones: si la anterior ya vio
+  // todo lo que escribio el cliente, no se le contesta dos veces lo mismo.
+  if (!input.dryRun && input.trigger === 'inbound_message') {
+    const answered = await prisma.agentRun.findFirst({
+      where: { workspaceId: input.workspaceId, conversationId: conversation.id, status: AgentRunStatus.COMPLETED },
+      orderBy: { createdAt: 'desc' },
+      select: { createdAt: true },
+    });
+    const unseen = answered
+      ? await prisma.message.count({ where: { workspaceId: input.workspaceId, conversationId: conversation.id, direction: 'INBOUND', createdAt: { gt: answered.createdAt } } })
+      : 1;
+    if (unseen === 0) {
+      await releaseLock(conversation.id, owner);
+      return { status: AgentRunStatus.ABORTED, skippedReason: 'ya se respondio' };
+    }
   }
 
   // Punto 8: una conversacion que nadie tomo todavia (WAITING) pasa a la IA

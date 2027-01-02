@@ -11,7 +11,8 @@ import { recalculateContactScore } from '../domain';
 import { processWebhookEvent } from '../whatsapp/inbound';
 import { processOutbox } from '../whatsapp/outbound';
 import { runAutomationsForEvent } from '../automation/engine';
-import { runAgent } from '../agents/runner';
+import { scheduleAgentRun } from '../agents/dispatch';
+import { CONVERSATION_BUSY, runAgent } from '../agents/runner';
 import { processShopifyEvent } from '../shopify/webhooks';
 import { syncShopifyCatalog, getShopifyConnection } from '../shopify/sync';
 import { createShopifyClient } from '../shopify/client';
@@ -194,11 +195,12 @@ const handlers: Record<JobType, JobHandler> = {
       throw new Error('RUN_AGENT requiere conversationId y workspaceId.');
     }
 
-    return runAgent({
-      workspaceId,
-      conversationId,
-      trigger: typeof payload.trigger === 'string' ? payload.trigger : undefined,
-    });
+    const trigger = typeof payload.trigger === 'string' ? payload.trigger : undefined;
+    const result = await runAgent({ workspaceId, conversationId, trigger });
+    // El cliente escribio mientras el agente contestaba lo anterior: se vuelve
+    // a intentar en unos segundos en vez de dejar ese mensaje sin respuesta.
+    if (result.skippedReason === CONVERSATION_BUSY) await scheduleAgentRun({ workspaceId, conversationId, trigger });
+    return result;
   },
 
   [JobType.PROCESS_SHOPIFY_EVENT]: async (payload) => {

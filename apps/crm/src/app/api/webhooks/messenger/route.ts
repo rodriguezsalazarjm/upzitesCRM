@@ -2,7 +2,11 @@ import { NextResponse } from 'next/server';
 import { ingestMessengerWebhook } from '@/lib/messenger/inbound';
 import { verifyMetaSignature } from '@/lib/whatsapp/signature';
 import { resolveMetaWebhookHandshake } from '@/lib/meta/webhook-handshake';
-import { enforce } from '@/lib/ops/rate-limit';
+import { enforce } from '@/lib/ops/rate-limit';
+import { processInboundSoon } from '@/lib/jobs/kick';
+
+// El webhook responde enseguida; este margen es para contestar al cliente despues.
+export const maxDuration = 60;
 
 /**
  * Webhook publico de Messenger (Graph API). Misma app de Meta que WhatsApp/
@@ -38,5 +42,6 @@ export async function POST(request: Request) {
   }
 
   const ingest = await ingestMessengerWebhook(parsed);
+  if (ingest.events > 0) processInboundSoon();
   return NextResponse.json({ ok: true, events: ingest.events });
 }

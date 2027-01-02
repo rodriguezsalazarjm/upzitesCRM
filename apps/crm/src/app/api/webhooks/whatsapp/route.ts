@@ -3,7 +3,11 @@ import { JobType } from '../../../../../generated/prisma/client';
 import { enqueue } from '@/lib/jobs/queue';
 import { ingestWebhookEvent } from '@/lib/whatsapp/inbound';
 import { resolveVerification, verifyMetaSignature } from '@/lib/whatsapp/signature';
-import { enforce } from '@/lib/ops/rate-limit';
+import { enforce } from '@/lib/ops/rate-limit';
+import { processInboundSoon } from '@/lib/jobs/kick';
+
+// El webhook responde enseguida; este margen es para contestar al cliente despues.
+export const maxDuration = 60;
 
 /**
  * Webhook publico de WhatsApp Cloud API.
@@ -76,6 +80,7 @@ export async function POST(request: Request) {
     dedupeKey: `webhook-event:${ingest.eventId}`,
     priority: 10,
   });
+  processInboundSoon();
 
   return NextResponse.json({ ok: true, events: ingest.events, queued: true });
 }

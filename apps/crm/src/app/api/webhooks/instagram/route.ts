@@ -2,7 +2,11 @@ import { NextResponse } from 'next/server';
 import { ingestInstagramWebhook } from '@/lib/instagram/inbound';
 import { verifyMetaSignature } from '@/lib/whatsapp/signature';
 import { resolveMetaWebhookHandshake } from '@/lib/meta/webhook-handshake';
-import { enforce } from '@/lib/ops/rate-limit';
+import { enforce } from '@/lib/ops/rate-limit';
+import { processInboundSoon } from '@/lib/jobs/kick';
+
+// El webhook responde enseguida; este margen es para contestar al cliente despues.
+export const maxDuration = 60;
 
 /**
  * Webhook publico de Instagram (Graph API). Mismo protocolo que WhatsApp
@@ -48,5 +52,6 @@ export async function POST(request: Request) {
   // a diferencia de WhatsApp, un solo webhook puede traer eventos de VARIAS
   // cuentas de Instagram conectadas a la vez, cada una con su propio job.
   const ingest = await ingestInstagramWebhook(parsed);
+  if (ingest.events > 0) processInboundSoon();
   return NextResponse.json({ ok: true, events: ingest.events });
 }

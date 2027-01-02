@@ -19,6 +19,7 @@ import { encryptSecret } from '../src/lib/crypto';
 import { ingestMessengerWebhook } from '../src/lib/messenger/inbound';
 import { crossTenantPrisma, prisma } from '../src/lib/prisma';
 import { createCustomerWorkspace } from '../src/lib/subscription';
+import { runInboundJobs } from '../src/lib/jobs/runner';
 import { createHmac } from 'node:crypto';
 import { POST as instagramWebhook } from '../src/app/api/webhooks/instagram/route';
 import { getOnboardingState } from '../src/lib/onboarding/steps';
@@ -45,6 +46,7 @@ function check(name: string, ok: boolean, detail: unknown = '') {
   console.log(`${ok ? 'PASS' : 'FALLA'}  ${name}${ok ? '' : ` — ${JSON.stringify(detail)}`}`);
 }
 
+const drain = () => runInboundJobs({ workspaceId });
 const created = await createCustomerWorkspace({ companyName: `msgr-${stamp}`, ownerName: 'Owner', email: `msgr-${stamp}@msgr.test`, password: 'contrasena-de-prueba-1234' });
 const workspaceId = created.workspace.id;
 const session = { id: created.user.id, workspaceId };
@@ -198,6 +200,42 @@ try {
   const late = await igPost('clave-instagram', 'IG3', Date.now() - 3 * 3_600_000);
   const remaining = (late.conversation?.customerServiceWindowEndsAt?.getTime() ?? 0) - Date.now();
   check('Instagram: un mensaje atrasado entra al Inbox pero no se contesta solo', late.status === 200 && Boolean(late.conversation) && !late.scheduled && remaining > 0 && remaining < 21.1 * 3_600_000, { late, remaining });
+
+  // Por la cola real, como en produccion: la segunda respuesta tambien tiene que salir.
+  let igSequence = 0;
+  const igText = async (sender: string, text: string) => {
+    igSequence += 1;
+    const now = Date.now();
+    const body = JSON.stringify({ object: 'instagram', entry: [{ id: igId, time: now, messaging: [{ sender: { id: sender }, recipient: { id: igId }, timestamp: now, message: { mid: `q${igSequence}`, text } }] }] });
+    return instagramWebhook(new Request('http://localhost/api/webhooks/instagram', { method: 'POST', body, headers: { 'x-hub-signature-256': `sha256=${createHmac('sha256', 'clave-instagram').update(body).digest('hex')}` } }));
+  };
+  const throughQueue = async (sender: string, text: string) => {
+    const from = sent.length;
+    await igText(sender, text);
+    await drain();
+    return sent.slice(from);
+  };
+  await prisma.job.updateMany({ where: { workspaceId, status: 'PENDING' }, data: { status: 'DONE' } });
+  const first = await throughQueue('Q1', 'Hola');
+  const second = await throughQueue('Q1', '1');
+  const third = await throughQueue('Q1', 'Sí, lo quiero');
+  check('Por la cola: contesta el primer, el segundo y el tercer mensaje', first.length === 1 && second.length === 1 && third.length === 1 && /https?:\/\//.test(third[0] ?? ''), { first, second, third });
+
+  const startedAt = Date.now();
+  const quick = await throughQueue('Q2', 'Hola');
+  const seconds = (Date.now() - startedAt) / 1000;
+  check('Contesta en segundos, no en minutos', quick.length === 1 && seconds < 10, { quick, seconds });
+  const burstFrom = sent.length;
+  await igText('Q3', 'Hola');
+  await igText('Q3', 'quiero más información');
+  await Promise.all([drain(), drain(), drain()]);
+  check('Dos mensajes seguidos y tres procesos a la vez: una sola respuesta', sent.length === burstFrom + 1, sent.slice(burstFrom));
+  const busy = await prisma.conversation.findFirstOrThrow({ where: { workspaceId, channelAccountId: igAccount.id, contact: { channelIdentities: { some: { externalUserId: 'Q3' } } } } });
+  await prisma.conversationAgentState.update({ where: { conversationId: busy.id }, data: { lockedBy: 'otro', lockedUntil: new Date(Date.now() + 2_500) } });
+  const whileBusy = await throughQueue('Q3', '1');
+  check('Si escribe mientras el agente está ocupado, igual se le contesta una vez', whileBusy.length === 1, whileBusy);
+  await runAgent({ workspaceId, conversationId: busy.id, trigger: 'inbound_message' });
+  check('Una ejecución repetida no contesta dos veces', sent.length === burstFrom + 2, sent.slice(burstFrom));
 
   // Puesta en marcha de quien solo vende en otra web, despues de usar el simulador.
   await prisma.workspaceProfile.upsert({ where: { workspaceId }, create: { workspaceId, businessType: 'ECOMMERCE', commerceSubtype: 'INFOPRODUCT' }, update: { businessType: 'ECOMMERCE', commerceSubtype: 'INFOPRODUCT' } });

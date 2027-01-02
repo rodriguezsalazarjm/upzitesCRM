@@ -1,3 +1,5 @@
+import { JobStatus, JobType } from '../../../generated/prisma/client';
+import { crossTenantPrisma } from '../prisma';
 import { claimJobs, completeJob, failJob, requeueStaleJobs, type ClaimedJob } from './queue';
 import { enqueueRecurringJobs, handlerFor } from './handlers';
 
@@ -56,6 +58,43 @@ export async function runJobs(options: RunOptions = {}): Promise<RunResult> {
     }
 
     await runSingleJob(job, result);
+  }
+
+  return result;
+}
+
+/** Lo que hay entre "el cliente escribio" y "se le contesto". */
+const INBOUND_TYPES: JobType[] = [JobType.PROCESS_CHANNEL_EVENT, JobType.PROCESS_WEBHOOK_EVENT, JobType.RUN_FLOW_STEP, JobType.RUN_AGENT];
+
+/** Espera maxima por un trabajo que vence enseguida (la pausa del agente es de 3 s). */
+const INBOUND_LOOKAHEAD_MS = 5_000;
+
+/**
+ * Atiende los mensajes entrantes apenas llegan, sin esperar el turno del cron.
+ *
+ * Toma de a un trabajo: si la funcion se corta, a lo sumo uno queda a medias.
+ * Convive con el cron y con otros webhooks porque `claimJobs` entrega cada
+ * trabajo una sola vez. Lo que no alcance a salir aqui lo toma el cron.
+ */
+export async function runInboundJobs(options: { budgetMs?: number; workspaceId?: string } = {}) {
+  const deadline = Date.now() + (options.budgetMs ?? 25_000);
+  const scope = { workspaceId: options.workspaceId, types: INBOUND_TYPES };
+  const result: RunResult = { claimed: 0, done: 0, retried: 0, dead: 0, requeuedStale: 0, byType: {}, errors: [] };
+
+  while (Date.now() < deadline) {
+    const [job] = await claimJobs(1, undefined, scope);
+    if (job) {
+      result.claimed += 1;
+      await runSingleJob(job, result);
+      continue;
+    }
+    const next = await crossTenantPrisma.job.findFirst({
+      where: { status: JobStatus.PENDING, type: { in: INBOUND_TYPES }, runAt: { lte: new Date(Date.now() + INBOUND_LOOKAHEAD_MS) }, ...(options.workspaceId ? { workspaceId: options.workspaceId } : {}) },
+      orderBy: { runAt: 'asc' },
+      select: { runAt: true },
+    });
+    if (!next || next.runAt.getTime() > deadline) break;
+    await new Promise((resolve) => setTimeout(resolve, Math.max(next.runAt.getTime() - Date.now(), 0) + 100));
   }
 
   return result;
